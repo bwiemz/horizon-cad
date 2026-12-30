@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "../InFacets.h"
 #include "../Solids.h"
 #include "horizon/math/Mat4.h"
 #include "horizon/modeling/ExactBoolean.h"
@@ -73,6 +74,34 @@ TEST(FacePlaneTest, AFaceThatIsGoneOrCurvedIsSaidSo) {
     EXPECT_FALSE(planeOfFace(*cylinder, "cylinder/side", &why).has_value());
     EXPECT_EQ(why, "is no longer flat");
     EXPECT_TRUE(planeOfFace(*cylinder, "cylinder/top").has_value());
+}
+
+// Before a part was exact, a face was kept by one of its facets: where the face is flat, that is
+// the face; where it is round, it is said to be, and not that it is gone.
+TEST(FacePlaneTest, AFacetOfAFaceIsTheFace) {
+    const auto cylinder = hz::test::makeCylinder(5.0, 12.0);
+    const auto top = planeOfFace(*cylinder, "cylinder/top/facet:7");
+    if (!top) FAIL() << "no plane for the top";
+    EXPECT_NEAR(top->normal.z, 1.0, 1e-12);
+    EXPECT_NEAR(top->origin.z, 12.0, 1e-12);
+    std::string why;
+    EXPECT_FALSE(planeOfFace(*cylinder, "cylinder/side/facet:7", &why).has_value());
+    EXPECT_EQ(why, "was one flat of a side that is curved now");
+    for (const char* gone : {"cylinder/gone/facet:7", "/facet:7", "facet:7"}) {
+        why.clear();
+        EXPECT_FALSE(planeOfFace(*cylinder, gone, &why).has_value());
+        EXPECT_EQ(why, "is not there") << gone;
+    }
+    // One read as facets has faces of those names: each is its own.
+    const auto facets = hz::test::asFlatImport(*cylinder);
+    ASSERT_NE(facets, nullptr);
+    for (auto& face : facets->faces()) face.analyticSurface = nullptr;  // flat for good
+    why.clear();
+    EXPECT_FALSE(planeOfFace(*facets, "cylinder/side/facet:999", &why).has_value());
+    EXPECT_EQ(why, "is not there");
+    const auto side = planeOfFace(*facets, "cylinder/side/facet:7");
+    if (!side) FAIL() << "no plane for a facet of the side";
+    EXPECT_NEAR(side->normal.z, 0.0, 1e-9);
 }
 
 // A groove cut across a block's top splits it in two: the face named whole

@@ -499,7 +499,10 @@ bool BuiltPart::joinExact(Tool tool, std::string* reason) {
         for (Body& body : touching) {
             Tool one;
             one.push_back(std::move(body));
-            if (!joinExact(std::move(one), reason)) return false;
+            if (joinExact(std::move(one), reason)) continue;
+            // Some of them are joined by now: not the part as it stood, so none.
+            m_bodies.clear();
+            return false;
         }
         return addClear();
     } else {

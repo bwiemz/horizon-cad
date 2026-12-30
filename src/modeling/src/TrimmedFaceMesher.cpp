@@ -5,6 +5,7 @@
 #include <exception>
 #include <limits>
 #include <numeric>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -58,6 +59,8 @@ constexpr double kThin = 10.0;
 /// Nor does how far one turns from the next, where it is no higher than this much of what a chord
 /// may sag on its face (Spacing::sag).
 constexpr double kNeedle = 1.0 / 4.0;
+/// Nor where it is no higher than this many times what a corner of it stands off the face.
+constexpr double kOffHigh = 8.0;
 /// The surface hardly turns along a triangle's side where it turns less than this much of what it
 /// does along another of the three: splitting that side leaves the triangle's turn as it was.
 constexpr double kHardlyTurns = 1.0 / 4.0;
@@ -67,6 +70,10 @@ constexpr double kHardlyTurns = 1.0 / 4.0;
 constexpr int kUntangleRounds = 64;
 constexpr double kStray = 8.0;
 constexpr double kHair = 1e-3;
+/// Steps of finding the point of a segment's curve nearest another, each leaving two thirds of
+/// what is looked at; and of going from one curve to the other for where they are nearest.
+constexpr int kNarrowings = 48;
+constexpr int kNearings = 4;
 
 std::uint64_t edgeKey(std::uint32_t a, std::uint32_t b) {
     return (static_cast<std::uint64_t>(std::min(a, b)) << 32) | std::max(a, b);
@@ -463,14 +470,15 @@ private:
         return isThin(p[0], p[1], p[2], n, height);
     }
 
-    /// The place on @p s, from @p uv on, that @p p is within the chord tolerance of, and nullopt
-    /// where it is not, or not within @p reach of where @p uv is.
-    std::optional<Vec2> under(const geo::Surface& s, const Vec3& p, Vec2 uv, double reach) const {
+    /// The place on @p s, from @p uv on, that @p p is within @p allowed of, and nullopt where it
+    /// is not, or not within @p reach of where @p uv is.
+    static std::optional<Vec2> under(const geo::Surface& s, const Vec3& p, Vec2 uv, double reach,
+                                     double allowed) {
         const auto off = [&](const Vec2& at) { return (s.evaluate(at.x, at.y) - p).length(); };
         if (!(off(uv) <= reach)) return std::nullopt;
         if (s.kind() != geo::SurfaceKind::Nurbs) {
             uv = s.invert(p);
-            return off(uv) <= opt_.chordTolerance ? std::optional(uv) : std::nullopt;
+            return off(uv) <= allowed ? std::optional(uv) : std::nullopt;
         }
         constexpr int kSteps = 4;  // of Newton's, from a place as near as that
         for (int i = 0; i < kSteps; ++i) {
@@ -484,7 +492,7 @@ private:
             const double a = way.dot(d.du);
             const double b = way.dot(d.dv);
             uv = uv + Vec2{(g * a - f * b) / det, (e * b - f * a) / det};
-            if (off(uv) <= opt_.chordTolerance) return uv;
+            if (off(uv) <= allowed) return uv;
         }
         return std::nullopt;
     }
@@ -495,21 +503,21 @@ private:
     /// the surface is next to nothing wide, or is too thin itself to face any way). A place counts
     /// as near where what (u, v) has at it is near the triangle, or it is itself near what is under
     /// it: a side across two rows may be right on the surface while the middle that (u, v) gives it
-    /// is well to one side.
+    /// is well to one side. Corners that stand up to @p off from the face leave it that much
+    /// further.
     /// Otherwise where it needs a point: an edge k (from vertex k to
     /// k + 1) whose midpoint strays, as the centroid would leave that edge in place, or kCentroid.
     int misfit(const geo::Surface& s, const Spacing& sp, const std::array<Vec2, 3>& uv,
                const std::array<Vec3, 3>& p, const std::array<bool, 3>& onBoundary,
-               const std::vector<Pole>& poles) const {
+               const std::vector<Pole>& poles, double off) const {
         const Vec3 n = (p[1] - p[0]).cross(p[2] - p[0]);
         const double ln = n.length();
         if (!(ln > 0.0)) return kCentroid;
+        const double allowed = opt_.chordTolerance + off;
         // Moves @p q to what is under @p middle where that is what is near.
         const auto isNear = [&](Vec2& q, const Vec3& middle, double size) {
-            if (distanceToTriangle(s.evaluate(q.x, q.y), p[0], p[1], p[2]) <= opt_.chordTolerance) {
-                return true;
-            }
-            const auto found = under(s, middle, q, kSlides * size);
+            if (distanceToTriangle(s.evaluate(q.x, q.y), p[0], p[1], p[2]) <= allowed) return true;
+            const auto found = under(s, middle, q, kSlides * size, allowed);
             if (found) q = *found;
             return found.has_value();
         };
@@ -538,6 +546,27 @@ private:
         return sp.areThin(uv.data(), uv.size()) || inPoleDisc(poles, p.data(), p.size())
                    ? kFits
                    : kCentroid;
+    }
+
+    /// How far each of @p b's points, in order, may stand off the face: its edges' tolerances,
+    /// which an import's may have, and which no triangle beside it can make up for. Empty where
+    /// none is above the model's resolution.
+    std::vector<double> standOff(const Boundary& b) const {
+        std::vector<double> out;
+        std::size_t base = 0;
+        for (const std::vector<Segment>& loop : b.segment) {
+            for (std::size_t k = 0; k < loop.size(); ++k) {
+                for (const Segment& side : {loop[k], loop[(k + loop.size() - 1) % loop.size()]}) {
+                    if (side.first == nullptr) continue;
+                    const double tolerance = side.first->tolerance;
+                    if (!(tolerance > edges_.tolerance().linear)) continue;
+                    out.resize(std::max(out.size(), base + k + 1), 0.0);
+                    out[base + k] = std::max(out[base + k], tolerance);
+                }
+            }
+            base += loop.size();
+        }
+        return out;
     }
 
     /// Whether @p loop is a line there and back in (u, v), to a thousandth of the model's
@@ -584,7 +613,7 @@ private:
                                                      ? std::array<std::uint32_t, 3>{0, 1, 2}
                                                      : std::array<std::uint32_t, 3>{0, 2, 1};
         const int m = misfit(s, sp, {uv[tri[0]], uv[tri[1]], uv[tri[2]]},
-                             {xyz[tri[0]], xyz[tri[1]], xyz[tri[2]]}, {true, true, true}, {});
+                             {xyz[tri[0]], xyz[tri[1]], xyz[tri[2]]}, {true, true, true}, {}, 0.0);
         return m == kFits ? std::optional(tri) : std::nullopt;
     }
 
@@ -700,6 +729,21 @@ private:
             return !(std::fabs(p.x - q.x) >= floor || std::fabs(p.y - q.y) >= floor ||
                      std::fabs(p.z - q.z) >= floor);
         };
+        // How far each point of the face's edges may stand off it.
+        std::vector<double> off;  // none where none does
+        const std::vector<double> apart = standOff(b);
+        for (std::size_t i = 0; i < apart.size(); ++i) {
+            off.resize(boundaryCount, 0.0);
+            off[t.boundaryVertex[i]] = std::max(off[t.boundaryVertex[i]], apart[i]);
+        }
+        const auto offOf = [&off](const std::array<std::uint32_t, 3>& tri) {
+            double most = 0.0;
+            if (off.empty()) return most;
+            for (const std::uint32_t corner : tri) {
+                if (corner < off.size()) most = std::max(most, off[corner]);
+            }
+            return most;
+        };
         const char* const kBelowFloor = "refining the face would go below the model's resolution";
         // Whether how far a triangle turns is judged: not in the disc of a pole or a cone's tip,
         // nor where the surface is next to nothing wide, or the triangle too thin to say.
@@ -709,7 +753,8 @@ private:
             if (inPoleDisc(discs, q.data(), q.size()) || sp.areThin(at.data(), at.size())) {
                 return false;
             }
-            return !isNeedle(s, at, q, normal, std::max(kNeedle * sp.sag, kThin * floor));
+            const double low = std::max({kNeedle * sp.sag, kThin * floor, kOffHigh * offOf(tri)});
+            return !isNeedle(s, at, q, normal, low);
         };
         // What each triangle needs depends on its vertices alone, and on its neighbours'. One that
         // a round's points leave in place, and that needed nothing, is not looked at again, but
@@ -765,7 +810,7 @@ private:
                 for (std::size_t k = 0; k < 3; ++k) {
                     onBoundary[k] = walls.count(edgeKey(tri[k], tri[(k + 1) % 3])) != 0;
                 }
-                const int m = misfit(s, sp, tuv, txyz, onBoundary, discs);
+                const int m = misfit(s, sp, tuv, txyz, onBoundary, discs, offOf(tri));
                 if (m == kFits) continue;
                 look[i] = Look::Again;
                 if (m == kCentroid) {
@@ -1010,39 +1055,89 @@ private:
         return true;
     }
 
+    /// A boundary segment's chord, as (u, v) has it on the surface, against the curve behind it.
+    struct Chord {
+        const Segment* segment = nullptr;
+        const geo::Curve3* curve = nullptr;
+        geo::Interval range;  ///< of the curve, between the segment's ends
+        Vec3 middle;          ///< on the surface, half way along the chord
+        Vec3 left;            ///< along the surface there, from the chord, unit
+        double inner = 0.0;   ///< 1 where the region is to the left of it, -1 to the right
+
+        /// How far off the curve, to its left, the chord runs.
+        double stray() const { return (middle - nearest(middle)).dot(left); }
+
+        /// The curve's point nearest @p p, between the segment's ends: along a chord's length a
+        /// curve turns too little to have two.
+        Vec3 nearest(const Vec3& p) const {
+            double lo = range.min;
+            double hi = range.max;
+            for (int n = 0; n < kNarrowings; ++n) {
+                const double third = (hi - lo) / 3.0;
+                const bool isLower = (curve->evaluate(lo + third) - p).lengthSquared() <
+                                     (curve->evaluate(hi - third) - p).lengthSquared();
+                (isLower ? hi : lo) += isLower ? -third : third;
+            }
+            return curve->evaluate(0.5 * (lo + hi));
+        }
+    };
+
+    /// The chord of @p b's segment @p index, as geo::Triangulation2D counts them; nothing where it
+    /// is of no edge's curve.
+    std::optional<Chord> chordAt(const geo::Surface& s, const Boundary& b,
+                                 const std::vector<double>& inner, std::size_t index) const {
+        std::size_t l = 0;
+        while (index >= b.uv[l].size()) index -= b.uv[l++].size();
+        const std::vector<Vec2>& loop = b.uv[l];
+        const std::size_t next = (index + 1) % loop.size();
+        const Segment& segment = b.segment[l][index];
+        if (segment.first == nullptr || !segment.first->exactCurve) return std::nullopt;
+        const std::vector<double>& cut = edges_.samples(segment.first)->t;
+        const Vec2 along = loop[next] - loop[index];
+        const Vec2 half = (loop[index] + loop[next]) * 0.5;
+        const auto at = s.derivatives(half.x, half.y);
+        const Vec3 left = at.du.cross(at.dv).cross(at.du * along.x + at.dv * along.y);
+        const double length = left.length();
+        if (!(length > 0.0)) return std::nullopt;
+        return Chord{&segment,
+                     segment.first->exactCurve.get(),
+                     {cut[segment.second], cut[segment.second + 1]},
+                     at.point,
+                     left * (1.0 / length),
+                     inner[l]};
+    }
+
     /// The boundary segments to halve where the chords of @p b cross though their curves do not,
-    /// as @p t found them, into @p halve: those that cut into the region, as a round rim's do
-    /// beside a bore near it. The bore's own are clear of it, and nearer the rim the finer they
-    /// are. None where no chord does, or the curve is within the model's resolution of it.
+    /// as @p t found them, into @p halve: those that stray from their curves toward the other's.
+    /// A round rim's do beside a bore near it, whose own keep clear of the rim; so do those of the
+    /// sides of a thin gap in the face. Where the curves are within the model's resolution of one
+    /// another it is those that cut into the region. None where no chord strays by more than that.
     void partChords(const geo::Surface& s, const Boundary& b, const geo::Triangulation2D& t,
                     std::vector<Halving>& halve) const {
         const double floor = edges_.tolerance().linear;
         const std::vector<double> inner = innerSides(b);
-        const auto cutsIn = [&](std::size_t index) {
-            std::size_t l = 0;
-            while (index >= b.uv[l].size()) index -= b.uv[l++].size();
-            const std::vector<Vec2>& loop = b.uv[l];
-            const std::size_t next = (index + 1) % loop.size();
-            const Segment& segment = b.segment[l][index];
-            if (segment.first == nullptr || !segment.first->exactCurve) return;
-            // Whether the curve between has the chord on the region's side of it, as (u, v) has
-            // both.
-            const std::vector<double>& cut = edges_.samples(segment.first)->t;
-            const Vec3 middle = segment.first->exactCurve->evaluate(
-                0.5 * (cut[segment.second] + cut[segment.second + 1]));
-            const Vec2 chord = (loop[index] + loop[next]) * 0.5;
-            const Vec2 along = loop[next] - loop[index];
-            const auto at = s.derivatives(chord.x, chord.y);
-            const Vec3 left = at.du * -along.y + at.dv * along.x;
-            const double length = left.length();
-            if (!(length > 0.0)) return;
-            const double stray = (middle - at.point).dot(left) / length;
-            if (!(std::fabs(stray) > floor)) return;
-            if ((stray > 0.0) != (inner[l] > 0.0)) halve.push_back({segment, 1});
-        };
-        for (const auto& [one, other] : t.crossings) {
-            cutsIn(one);
-            cutsIn(other);
+        for (const auto& [first, second] : t.crossings) {
+            const auto one = chordAt(s, b, inner, first);
+            const auto other = chordAt(s, b, inner, second);
+            if (!one || !other) continue;
+            // Where the curves are nearest one another, or as good as.
+            Vec3 onOther = other->nearest(one->middle);
+            Vec3 onOne = one->nearest(onOther);
+            for (int n = 0; n < kNearings; ++n) {
+                onOther = other->nearest(onOne);
+                onOne = one->nearest(onOther);
+            }
+            const Vec3 across = onOther - onOne;
+            const bool isApart = across.length() > floor;
+            const auto part = [&](const Chord& chord, const Vec3& toOther) {
+                const double stray = chord.stray();
+                const double side = isApart ? toOther.dot(chord.left) : chord.inner;
+                if (std::fabs(stray) > floor && (stray > 0.0) == (side > 0.0)) {
+                    halve.push_back({*chord.segment, 1});
+                }
+            };
+            part(*one, across);
+            part(*other, across * -1.0);
         }
     }
 

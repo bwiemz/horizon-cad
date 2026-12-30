@@ -40,8 +40,6 @@ constexpr const char* kBuiltFromPieces = "built from pieces before";  // Ruling 
 constexpr int kRoundFrom = 12;
 /// Flats across a fillet's quarter turn from which it looked round.
 constexpr int kFilletRoundFrom = 4;
-/// Chords a turn that a feature is made with, where nothing is said of them.
-constexpr int kUsualTurn = 32;
 
 /// The parts a name is made of, between its separators: its source (`extrude_3` in
 /// `extrude_3/cap_top` and in `extrude_3~hole0/side:e5`), the sources of the faces an edge parts
@@ -334,26 +332,6 @@ void sayRoundNow(const doc::FeatureTree& tree, int fileVersion, ImportReport& re
     }
 }
 
-/// Has what each feature of @p tree was cut into, where that was fewer chords than a part is drawn
-/// with, not be asked of its drawing: every round face has been drawn round since it was exact,
-/// however few its feature said, which is how finely it is drawn now (doc::DrawnFineness).
-void drawRound(doc::FeatureTree& tree) {
-    for (std::size_t i = 0; i < tree.featureCount(); ++i) {
-        Feature& feature = *tree.feature(i);
-        const doc::DrawnFineness drawn = feature.drawnFineness();
-        if (drawn.isAsAnyOther() || drawn.chordTolerance > 0.0 ||
-            drawn.segmentsPerTurn >= kUsualTurn) {
-            continue;
-        }
-        for (const auto& [name, perTurn] : {std::pair("segments", 1), std::pair("arcSegments", 4),
-                                            std::pair("bendSegments", 4)}) {
-            if (feature.parameters().count(name) != 0) {
-                feature.setParameter(name, static_cast<double>(kUsualTurn) / perTurn);
-            }
-        }
-    }
-}
-
 /// What each sweep of @p tree read otherwise in its path than it is drawn, a line each.
 void sayPathsNow(const doc::FeatureTree& tree, ImportReport& report) {
     for (std::size_t i = 0; i < tree.featureCount(); ++i) {
@@ -446,13 +424,9 @@ ImportReport migrateToExact(doc::Document& doc, int fileVersion) {
     for (std::size_t i = 0; i < tree.featureCount(); ++i) {
         onFacets = onFacets || wasDoneOnFacets(*tree.feature(i), fileVersion);
     }
-    if (!onFacets) {
-        drawRound(tree);
-        return report;
-    }
+    if (!onFacets) return report;
     if (fileVersion <= kLastFacetedFormat) nameStable(doc, report);
     sayRoundNow(tree, fileVersion, report);
-    drawRound(tree);
     sayPathsNow(tree, report);
     tree.setFormerFeatures(madeOf(tree));
     for (std::size_t i = 0; i < tree.featureCount(); ++i) {

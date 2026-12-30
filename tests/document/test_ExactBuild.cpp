@@ -905,7 +905,7 @@ TEST(ExactBuild, ARefusedShellOrDraftSaysWhy) {
 // The wall of a hollow is drawn as finely as the face it stands inside: how finely a feature was
 // asked to be drawn is how finely all that is made of its faces is.
 TEST(ExactBuild, AHollowsWallIsDrawnAsFinelyAsItsPart) {
-    for (const std::size_t segments : {12u, 48u}) {
+    for (const std::size_t segments : {48u, 90u}) {
         SCOPED_TRACE(segments);
         Document part;
         part.setType(hz::doc::DocumentType::Part);
@@ -1110,7 +1110,7 @@ TEST(ExactBuild, ASweepIsDrawnAsFinelyAsItAsks) {
     for (const std::size_t count : {16u, 48u}) {
         const std::size_t chords = round("segments", static_cast<double>(count));
         EXPECT_GE(chords, count);
-        EXPECT_LE(chords, 2 * count);
+        EXPECT_LE(chords, std::max<std::size_t>(32, 2 * count));
     }
     const std::size_t fine = round("chordTolerance", 1e-3);
     EXPECT_GT(fine, 100u);
@@ -1338,6 +1338,12 @@ TEST(ExactBuild, WhatTouchesAnEdgeIsBuilt) {
 
 namespace {
 
+/// The chords a turn that a face is drawn with whose feature asks for @p perTurn: never fewer than
+/// any other's, 32 at most.
+double drawnWith(double perTurn) {
+    return std::max(perTurn, 32.0);
+}
+
 /// @p shape stood at @p at along @p axis, doing @p operation, drawn with @p perTurn chords a turn.
 std::unique_ptr<PrimitiveFeature> stood(std::unique_ptr<PrimitiveFeature> shape, const Vec3& at,
                                         const Vec3& axis, BodyOperation operation,
@@ -1430,7 +1436,7 @@ TEST(ExactBuild, AHoleThatTouchesASkinFromInside) {
                                 operation, perTurn));
                 const double volume = massOf(exactPart(part));
                 EXPECT_LT(hz::drawn::triangles(*part.mesh()),
-                          static_cast<std::size_t>(4.0 * perTurn * perTurn));
+                          static_cast<std::size_t>(4.0 * drawnWith(perTurn) * drawnWith(perTurn)));
                 return volume;
             };
             const double left = with(BodyOperation::Cut);
@@ -1466,7 +1472,8 @@ TEST(ExactBuild, AHoleThatRunsAlongARim) {
             EXPECT_NE(part.mesh(), nullptr) << part.partNote();
             EXPECT_NEAR(hz::drawn::volume(*part.mesh()), volume,
                         volume * 25.0 / (perTurn * perTurn));
-            EXPECT_LT(hz::drawn::triangles(*part.mesh()), static_cast<std::size_t>(20 * perTurn));
+            EXPECT_LT(hz::drawn::triangles(*part.mesh()),
+                      static_cast<std::size_t>(20 * drawnWith(perTurn)));
         }
     }
 }
@@ -1502,7 +1509,8 @@ TEST(ExactBuild, ABodyFlushWithAPocketThatReachesTheSide) {
                 round ? rod + 9000.0 * kPi - 10.0 * lens : rod + 40000.0 - 10.0 * beside;
             EXPECT_NEAR(massOf(exactPart(part)), volume, volume * 1e-9);
             ASSERT_NE(part.solid(), nullptr);
-            EXPECT_LT(hz::drawn::triangles(*part.mesh()), static_cast<std::size_t>(24 * perTurn));
+            EXPECT_LT(hz::drawn::triangles(*part.mesh()),
+                      static_cast<std::size_t>(24 * drawnWith(perTurn)));
         }
     }
 }
@@ -1537,7 +1545,7 @@ TEST(ExactBuild, APinOnARingsOwnCircle) {
                         volume * 40.0 / (perTurn * perTurn));
             // Not drawn finer for it: a ring of n by n is all there is to it.
             EXPECT_LT(hz::drawn::triangles(*part.mesh()),
-                      static_cast<std::size_t>(4.0 * perTurn * perTurn));
+                      static_cast<std::size_t>(4.0 * drawnWith(perTurn) * drawnWith(perTurn)));
         }
     }
 }
@@ -1594,7 +1602,7 @@ TEST(ExactBuild, ARimThatTouchesARing) {
         ASSERT_NE(part.solid(), nullptr);
         EXPECT_NEAR(hz::drawn::volume(*part.mesh()), volume, volume * 40.0 / (perTurn * perTurn));
         EXPECT_LT(hz::drawn::triangles(*part.mesh()),
-                  static_cast<std::size_t>(4.0 * perTurn * perTurn));
+                  static_cast<std::size_t>(4.0 * drawnWith(perTurn) * drawnWith(perTurn)));
     }
 }
 

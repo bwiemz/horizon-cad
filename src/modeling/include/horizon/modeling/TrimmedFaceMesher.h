@@ -72,7 +72,9 @@ public:
     /// Triangles that share an edge of a face's mesh differ in normal by at most maxAngle. The
     /// last two hold outside each pole's disc: within the tolerance the pole was found by (the
     /// larger of chordTolerance and its join's allowance) the surface is the pole, and its normal
-    /// there is not judged.
+    /// there is not judged. Nor is that of a triangle no higher than a quarter of what a chord may
+    /// sag, as there are beside the throat of a ring that all but closes it: it is as near the
+    /// surface as any other, and hardly to be seen.
     /// chordTolerance is absolute: scale it with the part.
     static std::vector<FaceMesh> meshSolid(const topo::Solid& solid, const MeshOptions& options);
 };

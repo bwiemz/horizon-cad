@@ -807,9 +807,10 @@ public:
         m_shells.resize(solid.shells().size());
         std::vector<int> times(m_shells.size(), 0);
         for (std::size_t at = 0; at < from.size() && at < cut.size(); ++at) {
-            if (!from[at]) continue;
-            m_shells[*from[at]] = std::move(cut[at]);
-            ++times[*from[at]];
+            const std::optional<std::size_t>& of = from[at];
+            if (!of) continue;
+            m_shells[*of] = std::move(cut[at]);
+            ++times[*of];
         }
         for (std::size_t at = 0; at < times.size(); ++at) {
             if (times[at] != 1 && !solid.shells()[at].faces.empty()) m_shells.clear();

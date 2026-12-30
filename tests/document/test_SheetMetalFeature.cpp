@@ -463,3 +463,30 @@ TEST(SheetMetalFeature, ItsNamesAreTheSameInEveryBuild) {
                                    f + "end:" + e + ".1"}));
     }
 }
+
+// The pieces of an edge are numbered the way the edge runs, and a flipped flange's run as they did
+// before a part had no facets: a chamfer on one of two halves of its end, once drafted and cut, is
+// where a part saved then has it (format 36, whose volume this is).
+TEST(SheetMetalFeature, TheHalvesOfAFlippedOnesEndAreNumberedAsTheyWere) {
+    Document doc;
+    const auto sketch =
+        polyline({{0, 0}, {20, 0}, {20, 20}},
+                 hz::draft::SketchPlane(Vec3(0, 0, 0), Vec3(0, -1, 0), Vec3(1, 0, 0)));
+    const std::string first = "e" + std::to_string(sketch->entities().front()->id());
+    auto flange = std::make_unique<SheetMetalFeature>(sketch, 2.0, 3.0, 30.0);
+    flange->restoreFeatureID("sheet");
+    ASSERT_TRUE(flange->setParameter("flip", 1.0));
+    doc.featureTree().addFeature(std::move(flange));
+    doc.featureTree().addFeature(
+        std::make_unique<hz::doc::DraftFeature>(Vec3(0, 0, 1), Vec3(0, 0, 0), 0.05));
+    ASSERT_TRUE(doc.rebuildModel()) << doc.lastBuildMessage();
+    auto notch = hz::doc::PrimitiveFeature::makeBox(4, 4, 40);
+    notch->setOperation(hz::doc::BodyOperation::Cut);
+    ASSERT_TRUE(notch->setVector("basePoint", Vec3(-2, boundsOf(doc).min().y + 10, -20)));
+    doc.featureTree().addFeature(std::move(notch));
+    const std::string half = "sheet/edge:flat:" + first + ":back|start:" + first + "/piece:0";
+    doc.featureTree().addFeature(std::make_unique<hz::doc::ChamferFeature>(
+        std::vector<hz::topo::TopologyID>{hz::topo::TopologyID::fromTag(half)}, 0.5));
+    ASSERT_TRUE(doc.rebuildModel()) << doc.lastBuildMessage();
+    EXPECT_NEAR(volumeOf(doc), 3082.69016, 1e-4);
+}

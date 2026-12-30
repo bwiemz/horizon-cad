@@ -43,6 +43,7 @@
 #include "horizon/fileio/ImportReport.h"
 #include "horizon/fileio/NativeFormat.h"
 #include "horizon/math/Constants.h"
+#include "horizon/modeling/FacePlane.h"
 #include "horizon/modeling/MassProperties.h"
 #include "horizon/modeling/Naming.h"
 #include "horizon/topology/Solid.h"
@@ -883,57 +884,42 @@ TEST(Migration, APieceOfWhatIsOneNowIsTheWhole) {
     }
 }
 
-// Since a part is drawn from its exact faces, a feature's count is how finely it is drawn. A file
-// from before whose feature was cut into fewer chords than a part is drawn with was drawn round
-// all the same, and is: such a count is the usual one now. A finer one, and a distance, are what
-// they were; and a count asked for since is what was asked.
-TEST(Migration, ACoarseCountOfBeforeIsNotHowItIsDrawn) {
-    const auto counts = [](const Document& doc) {
-        std::vector<double> out;
-        for (std::size_t i = 0; i < doc.featureTree().featureCount(); ++i) {
-            const auto parameters = doc.featureTree().feature(i)->parameters();
-            for (const char* name : {"segments", "arcSegments", "bendSegments"}) {
-                if (parameters.count(name) != 0) out.push_back(parameters.at(name));
-            }
+// Since a part is drawn from its exact faces, a feature's count is how finely it is drawn, and none
+// is drawn coarser than the others. So a file from before whose feature was cut into fewer chords
+// than a part is drawn with keeps its count, and is drawn round, as it was then.
+TEST(Migration, ACoarseCountOfBeforeIsDrawnRound) {
+    const auto rods = [](double count, double tolerance) {
+        auto doc = std::make_unique<Document>();
+        doc->setType(DocumentType::Part);
+        auto rod = PrimitiveFeature::makeCylinder(10.0, 40.0);
+        rod->restoreFeatureID("rod");
+        EXPECT_TRUE(rod->setParameter("segments", count));
+        if (tolerance > 0.0) {
+            EXPECT_TRUE(rod->setParameter("chordTolerance", tolerance));
         }
-        return out;
+        doc->featureTree().addFeature(std::move(rod));
+        return doc;
     };
-    Document doc;
-    doc.setType(DocumentType::Part);
-    auto block = PrimitiveFeature::makeBox(20, 20, 10);
-    block->restoreFeatureID("block");
-    doc.featureTree().addFeature(std::move(block));
-    const std::vector<double> asked{6, 25, 26, 100};
-    for (std::size_t k = 0; k < asked.size(); ++k) {
-        auto rod = PrimitiveFeature::makeCylinder(2.0, 10.0);
-        ASSERT_TRUE(rod->setVector("basePoint", Vec3(40.0 + 10.0 * static_cast<double>(k), 0, 0)));
-        ASSERT_TRUE(rod->setParameter("segments", asked[k]));
-        doc.featureTree().addFeature(std::move(rod));
+    const auto trianglesOf = [](Document& doc) {
+        EXPECT_TRUE(doc.rebuildModel()) << doc.lastBuildMessage();
+        return doc.mesh() != nullptr ? doc.mesh()->indices.size() / 3 : 0;
+    };
+    const std::size_t usual = trianglesOf(*rods(32, 0.0));
+    ASSERT_GT(usual, 100u);
+    for (const int version : {31, 33, 35, 36}) {
+        for (const auto& [count, tolerance] :
+             std::vector<std::pair<double, double>>{{6, 0.0}, {25, 0.0}, {32, 2.0}, {6, 2.0}}) {
+            SCOPED_TRACE(std::to_string(version) + ": " + std::to_string(count) + ", " +
+                         std::to_string(tolerance));
+            const auto saved = rods(count, tolerance);
+            Opened opened = openText(asFormat(*saved, version));
+            EXPECT_EQ(opened.doc->featureTree().feature(0)->parameters(),
+                      saved->featureTree().feature(0)->parameters());
+            EXPECT_EQ(trianglesOf(*opened.doc), usual);
+        }
     }
-    auto near = PrimitiveFeature::makeSphere(2.0);
-    ASSERT_TRUE(near->setVector("basePoint", Vec3(0, 60, 0)));
-    ASSERT_TRUE(near->setParameter("segments", 6));
-    ASSERT_TRUE(near->setParameter("chordTolerance", 0.5));
-    doc.featureTree().addFeature(std::move(near));
-    auto bent = lines({{100, 0}, {150, 0}, {150, 30}}, /*closed=*/false);
-    doc.addSketch(bent);
-    auto sheet = std::make_unique<SheetMetalFeature>(bent, 2.0, 1.0, 20.0);
-    ASSERT_TRUE(sheet->setParameter("bendSegments", 2));
-    doc.featureTree().addFeature(std::move(sheet));
-    auto fillet = filletOf({"block/edge:front|top"}, 1.0);
-    ASSERT_TRUE(fillet->setParameter("arcSegments", 3));
-    doc.featureTree().addFeature(std::move(fillet));
-
-    const auto fineness = counts(doc);
-    ASSERT_EQ(fineness.size(), 7u);
-    for (const int version : {31, 33, 35}) {
-        SCOPED_TRACE(version);
-        const Opened opened = openText(asFormat(doc, version));
-        EXPECT_EQ(counts(*opened.doc), (std::vector<double>{32, 32, 26, 100, fineness[4], 8, 8}));
-        EXPECT_EQ(opened.doc->featureTree().feature(5)->parameters().at("chordTolerance"), 0.5);
-        ASSERT_TRUE(opened.doc->rebuildModel()) << opened.doc->lastBuildMessage();
-    }
-    EXPECT_EQ(counts(*openText(asFormat(doc, 36)).doc), fineness);
+    Opened opened = openText(asFormat(*rods(100, 0.0), 35));
+    EXPECT_GT(trianglesOf(*opened.doc), usual);
 }
 
 // The lines between the steps of a turn, on its flat faces (through part of a turn) and its round
@@ -2580,6 +2566,76 @@ TEST(Migration, ASweepsFacetsAreCountedAsItWasThen) {
         Opened read = openText(spoilt.dump());
         ASSERT_TRUE(read.doc->rebuildModel()) << read.doc->lastBuildMessage();
         EXPECT_EQ(nameSince35(*read.doc, kFace, bent + facets[1]), expected[1]) << bad;
+    }
+}
+
+// A sweep cut into fewer chords than the usual has fewer facets along its arcs: they are counted by
+// what its file says it was cut into. And a feature that is on such a facet is on the stretch that
+// it was, once the part is opened.
+TEST(Migration, ACoarseSweepsFacetsAreCountedAsItWasCut) {
+    Document doc;
+    const auto [profile, path] = addElbow(doc);
+    ASSERT_TRUE(doc.featureTree().feature(0)->setParameter("segments", 12));
+    const std::string bent = "sweep/swept:" + entity(*profile, 1);
+    // The line, three chords of the arc's quarter, and the other line.
+    auto hole = HoleFeature::make(bent + "/facet:4", Vec3(14, 0, 16), 1, 1);
+    doc.featureTree().addFeature(std::move(hole));
+    Opened opened = openText(asFormat(doc, 35));
+    opened.doc->rebuildModel();
+    for (std::size_t i = 0; i < 5; ++i) {
+        const std::size_t stretch = i == 0 ? 0 : i < 4 ? 1 : 2;
+        EXPECT_EQ(nameSince35(*opened.doc, kFace, bent + "/facet:" + std::to_string(i)),
+                  bent + "/along:" + entity(*path, stretch))
+            << i;
+    }
+    EXPECT_EQ(static_cast<const HoleFeature*>(opened.doc->featureTree().feature(1))->face(),
+              bent + "/along:" + entity(*path, 2));
+}
+
+// A shell or a blend numbered on the facets of a sweep's side, so that which of its faces one was
+// on is not to be told: it is said, and not taken for the first.
+TEST(Migration, AFacetOfAHollowedSweepIsOnNoOneFace) {
+    Document doc;
+    const auto [profile, path] = addElbow(doc);
+    doc.featureTree().addFeature(shellOf(0.5, {"sweep/cap_bottom"}));
+    const std::string bent = "sweep/swept:" + entity(*profile, 1);
+    Opened opened = openText(asFormat(doc, 35));
+    ASSERT_TRUE(opened.doc->rebuildModel()) << opened.doc->lastBuildMessage();
+    const std::string shell = opened.doc->featureTree().feature(1)->featureID();
+    const std::string inner = shell + "/inner:" + bent;
+    std::size_t faces = 0;
+    for (const auto& face : opened.doc->solid()->faces()) {
+        faces += face.topoId.tag().compare(0, inner.size(), inner) == 0 ? 1 : 0;
+    }
+    ASSERT_GT(faces, 1u);
+    EXPECT_EQ(nameSince35(*opened.doc, kFace, inner + "/facet:9", true),
+              "lost: it is several faces now");
+}
+
+// The flat end of a turn through part of a circle was cut into facets, and a feature that took a
+// flat face was put on one: it is on the end, at the place it was.
+TEST(Migration, WhatWasOnAFacetOfAFlatFaceIsOnTheFace) {
+    for (const int version : {33, 35, 36}) {
+        SCOPED_TRACE(version);
+        Document doc;
+        doc.setType(DocumentType::Part);
+        auto profile = upright(lines({{0, 0}, {10, 0}, {10, 20}, {0, 20}}));
+        doc.addSketch(profile);
+        auto half = std::make_unique<RevolveFeature>(profile, Vec3(0, 0, 0), Vec3(0, 0, 1), kPi);
+        half->restoreFeatureID("half");
+        doc.featureTree().addFeature(std::move(half));
+        const std::string end = "half/revolved:" + entity(*profile, 2);
+        ASSERT_TRUE(doc.rebuildModel()) << doc.lastBuildMessage();
+        ASSERT_TRUE(hz::model::planeOfFace(*doc.solid(), end).has_value()) << end;
+        doc.featureTree().addFeature(HoleFeature::make(end, Vec3(0, 4, 20), 2, 5));
+        ASSERT_TRUE(doc.rebuildModel()) << doc.lastBuildMessage();
+        const double drilled = idealVolume(doc);
+        ASSERT_LT(drilled, 1000.0 * kPi - 5.0 * kPi);
+        doc.featureTree().takeFeature(1);
+        doc.featureTree().addFeature(HoleFeature::make(end + "/facet:7", Vec3(0, 4, 20), 2, 5));
+        Opened opened = openText(asFormat(doc, version));
+        ASSERT_TRUE(opened.doc->rebuildModel()) << opened.doc->lastBuildMessage();
+        EXPECT_NEAR(idealVolume(*opened.doc), drilled, 1e-6);
     }
 }
 

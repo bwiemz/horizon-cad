@@ -766,41 +766,67 @@ TEST(ExactDisplay, StlExportReusesTheKeptMesh) {
     ASSERT_TRUE(package.open(QIODevice::ReadOnly));
     EXPECT_EQ(package.read(4), QByteArray("PK\x03\x04", 4)) << "a ZIP package";
 
-    // Drawn as coarsely as its feature asks, it goes out as finely as any part does.
+    // Drawn as finely as its feature asks, it goes out as any part does.
     const std::size_t asAny = triangles;
-    ASSERT_TRUE(part.featureTree().feature(0)->setParameter("segments", 6.0));
+    ASSERT_TRUE(part.featureTree().feature(0)->setParameter("segments", 200.0));
     part.featureTree().markChanged();
     ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
-    ASSERT_LT(part.mesh()->indices.size() / 3, asAny);
-    const auto coarse = w.tessellations();
-    const QString other = dir.filePath(QStringLiteral("coarse.stl"));
+    ASSERT_GT(part.mesh()->indices.size() / 3, asAny);
+    const auto fine = w.tessellations();
+    const QString other = dir.filePath(QStringLiteral("fine.stl"));
     {
         FilePicker picker(other);
         trigger(w, "export_stl");
     }
-    EXPECT_EQ(w.tessellations(), coarse + 1) << "meshed for the export";
+    EXPECT_EQ(w.tessellations(), fine + 1) << "meshed for the export";
     EXPECT_EQ(QFileInfo(other).size(), bytes.size());
     {
-        FilePicker picker(dir.filePath(QStringLiteral("coarse.3mf")));
+        FilePicker picker(dir.filePath(QStringLiteral("fine.3mf")));
         trigger(w, "export_3mf");
     }
-    EXPECT_EQ(w.tessellations(), coarse + 2) << "meshed for the 3MF too";
-    EXPECT_TRUE(QFileInfo::exists(dir.filePath(QStringLiteral("coarse.3mf"))));
+    EXPECT_EQ(w.tessellations(), fine + 2) << "meshed for the 3MF too";
+    EXPECT_TRUE(QFileInfo::exists(dir.filePath(QStringLiteral("fine.3mf"))));
+}
+
+// A part of which a face could not be meshed is meshed again for an export, which refuses it: the
+// kept mesh, drawn without that face, went out with a hole in it, as a whole one does.
+TEST(ExactDisplay, APartNotAllDrawnIsNotExportedWithAHole) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    MainWindow w;
+    importOneNotDrawn(w);
+    const Document& part = *w.activeDocument();
+    ASSERT_EQ(part.partNoteKind(), hz::doc::PartNoteKind::NotDrawn);
+    ASSERT_EQ(hz::model::SolidTessellator::displayTolerance(*part.solid()),
+              hz::io::StlExport::kTolerance);
+    for (const auto& [action, name] :
+         {std::pair{"export_stl", "part.stl"}, std::pair{"export_3mf", "part.3mf"},
+          std::pair{"export_gltf", "part.glb"}}) {
+        SCOPED_TRACE(name);
+        const QString path = dir.filePath(QString::fromLatin1(name));
+        DialogResponder answer(QMessageBox::Ok, QStringLiteral("Error"));
+        FilePicker picker(path);
+        trigger(w, action);
+        ASSERT_TRUE(answer.seen());
+        EXPECT_NE(answer.text().toStdString().find("could not be meshed"), std::string::npos)
+            << answer.text().toStdString();
+        EXPECT_FALSE(QFileInfo::exists(path));
+    }
 }
 
 // A chosen or hovered face is highlighted as it is drawn: the triangles that the part's mesh has of
-// it. A cylinder drawn with 6 chords a turn: its side is one face, and highlighted whole.
+// it. A cylinder drawn with 200 chords a turn: its side is one face, and highlighted whole.
 TEST(ExactDisplay, ARoundFaceIsHighlightedAsItIsDrawn) {
     QTemporaryDir dir;
     ASSERT_TRUE(dir.isValid());
-    Document coarse;
-    coarse.setType(hz::doc::DocumentType::Part);
+    Document fine;
+    fine.setType(hz::doc::DocumentType::Part);
     auto made = hz::doc::PrimitiveFeature::makeCylinder(kRadius, kHeight);
-    ASSERT_TRUE(made->setParameter("segments", 6.0));
-    coarse.featureTree().addFeature(std::move(made));
-    const QString path = dir.filePath(QStringLiteral("coarse.hzpart"));
+    ASSERT_TRUE(made->setParameter("segments", 200.0));
+    fine.featureTree().addFeature(std::move(made));
+    const QString path = dir.filePath(QStringLiteral("fine.hzpart"));
     std::string error;
-    ASSERT_TRUE(hz::io::NativeFormat::save(path.toStdString(), coarse, &error)) << error;
+    ASSERT_TRUE(hz::io::NativeFormat::save(path.toStdString(), fine, &error)) << error;
 
     MainWindow w;
     ASSERT_TRUE(w.openPath(path));
@@ -822,8 +848,7 @@ TEST(ExactDisplay, ARoundFaceIsHighlightedAsItIsDrawn) {
     for (const std::uint32_t face : mesh->triangleFaces) {
         drawn += hz::model::logicalFace(mesh->faceTags[face]) == side ? 1 : 0;
     }
-    EXPECT_GE(drawn, 12u);
-    EXPECT_LE(drawn, 48u) << "as coarsely as it asks";
+    EXPECT_GE(drawn, 400u) << "as finely as it asks";
 
     auto* view = w.findChild<hz::ui::ViewportWidget*>();
     ASSERT_NE(view, nullptr);

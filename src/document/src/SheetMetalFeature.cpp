@@ -86,11 +86,13 @@ std::vector<std::string> rolesOf(const model::SheetMetalStrip& strip,
 }
 
 /// @p piece, of the strip's cross-section, laid on the sketch by @p lay, which mirrors it where
-/// @p flipped.
+/// @p flipped: it runs the other way then.
 std::shared_ptr<draft::DraftEntity> laid(const draft::DraftEntity& piece, const Laying& lay,
                                          bool flipped) {
     if (const auto* line = dynamic_cast<const draft::DraftLine*>(&piece)) {
-        return std::make_shared<draft::DraftLine>(lay(line->start()), lay(line->end()));
+        const math::Vec2 start = lay(flipped ? line->end() : line->start());
+        const math::Vec2 end = lay(flipped ? line->start() : line->end());
+        return std::make_shared<draft::DraftLine>(start, end);
     }
     const auto* arc = dynamic_cast<const draft::DraftArc*>(&piece);
     if (arc == nullptr) return nullptr;
@@ -331,6 +333,9 @@ std::unique_ptr<topo::Solid> SheetMetalFeature::body(const BuildContext& /*conte
         roleOf.emplace("e" + std::to_string(piece->id()), roles[k]);
         outline.push_back(std::move(piece));
     }
+    // Mirrored, the outline is walked the other way round, the near end the last still: the order
+    // of its faces, and which way its edges run, which the numbers of an edge's pieces go by.
+    if (m_flip) std::reverse(outline.begin(), outline.end() - 1);
 
     const draft::SketchPlane& plane = m_sketch->plane();
     auto sheet = model::exact::extrude(outline, plane, plane.normal(), m_width, m_featureID, &why);

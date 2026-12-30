@@ -28,10 +28,13 @@
 #include "horizon/fileio/Migration.h"
 #include "horizon/fileio/NativeFormat.h"
 #include "horizon/geometry/Frame.h"
+#include "horizon/geometry/curves/Curve2D.h"
 #include "horizon/geometry/curves/Curve3.h"
+#include "horizon/geometry/surfaces/AnalyticSurfaces.h"
 #include "horizon/geometry/surfaces/Surface.h"
 #include "horizon/math/BoundingBox.h"
 #include "horizon/math/Constants.h"
+#include "horizon/modeling/ChordResolution.h"
 #include "horizon/modeling/DrawingDimension.h"
 #include "horizon/modeling/DrawingProjection.h"
 #include "horizon/modeling/DrawingView.h"
@@ -191,33 +194,49 @@ bool isNumbered(const std::string& edge) {
     return lineNumberIn(edge) != std::string::npos;
 }
 
-/// How far round its face the numbered line @p edge was, of a whole turn from where the face's u
-/// begins, if the face goes all round its axis: its lines were numbered in turn. Of a `/seam:`,
-/// which does not say how many there were, by the 32 there were unless its feature asked for
-/// another count. Nothing where the name does not say.
-std::optional<double> turnOf(const std::string& edge) {
+/// What the number of a line between two of a face's facets says.
+struct LineNumber {
+    int number = 0;
+    int facets = model::ChordResolution::kUsual;  ///< that the face was cut into, or a turn of it
+    /// The most a chord of a copy cut for a sheet stood off its face, in millimetres: of a `/line:`
+    /// alone.
+    double chordTolerance = 0.0;
+};
+
+/// What the name of the numbered line @p edge says; nothing where that is nothing a sheet wrote.
+/// `<face>/line:<n>/of:<m>/at:<step>` is the nth of the face's m lines in a copy of the part cut
+/// for a sheet, as finely as a scale of 2^(step / 4) asked for. `<face>/seam:<n>` was a line of a
+/// part from before it was exact, cut into 32 facets a turn unless its feature asked for another
+/// count, of which the sheet says nothing; the first of them, or the second, was the seam.
+std::optional<LineNumber> numberOf(const std::string& edge) {
     const std::size_t at = lineNumberIn(edge);
     if (at == std::string::npos) return std::nullopt;
-    const auto numberAfter = [&edge](std::size_t from) -> std::optional<int> {
+    const auto after = [&edge](std::size_t from) -> std::optional<int> {
         int number = 0;
         const char* end = edge.data() + edge.size();
         const auto [last, problem] = std::from_chars(edge.data() + from, end, number);
-        if (problem != std::errc() || number < 0 || (last != end && *last != '/')) {
-            return std::nullopt;
-        }
+        if (problem != std::errc() || (last != end && *last != '/')) return std::nullopt;
         return number;
     };
     constexpr std::size_t kKey = 6;  // "/line:", "/seam:"
-    const std::optional<int> number = numberAfter(at + kKey);
-    if (!number) return std::nullopt;
-    int of = 32;
-    if (const std::size_t count = edge.find("/of:", at); count != std::string::npos) {
-        const std::optional<int> said = numberAfter(count + 4);
-        if (!said) return std::nullopt;
-        of = *said;
+    const std::optional<int> number = after(at + kKey);
+    if (!number || *number < 0) return std::nullopt;
+    LineNumber line;
+    if (edge.compare(at, kKey, "/line:") != 0) {
+        if (*number > 1 && *number < line.facets) line.number = *number;
+        return line;
     }
-    if (*number >= of) return std::nullopt;
-    return static_cast<double>(*number) / of;
+    const std::size_t of = edge.find("/of:", at);
+    const std::size_t step = edge.find("/at:", at);
+    if (of == std::string::npos || step == std::string::npos) return std::nullopt;
+    const std::optional<int> lines = after(of + 4);
+    const std::optional<int> cutAt = after(step + 4);
+    constexpr int kLastStep = 80;  // of the largest scale a sheet can be drawn at (usableScale)
+    if (!lines || !cutAt || *number >= *lines || std::abs(*cutAt) > kLastStep) return std::nullopt;
+    line.number = *number + 1;  // the seam is none of them
+    line.facets = *lines + 1;
+    line.chordTolerance = 0.01 * std::exp2(-static_cast<double>(*cutAt) / 4.0);
+    return line;
 }
 
 }  // namespace
@@ -835,66 +854,154 @@ model::DrawingView viewOf(const model::DrawnBodies& bodies, const DrawingViewSpe
         kHatchSpacing / (usableScale(v.scale) ? v.scale : 1.0));
 }
 
-/// Where @p face's surface is in @p view, @p turn of the way round it, if it is a cylinder or a
-/// cone; nothing of any other.
-std::optional<math::Vec2> placeAt(const model::DrawingView& view, const topo::Face& face,
-                                  double turn) {
-    const geo::Surface* surface = face.exactSurface.get();
-    if (surface == nullptr || (surface->kind() != geo::SurfaceKind::Cylinder &&
-                               surface->kind() != geo::SurfaceKind::Cone)) {
-        return std::nullopt;
+/// The face of @p bodies named @p name; null where there is none, or more than one.
+const topo::Face* faceNamed(const model::DrawnBodies& bodies, const std::string& name) {
+    const topo::Face* found = nullptr;
+    for (const topo::Solid* solid : bodies.solids()) {
+        for (const topo::Face& face : solid->faces()) {
+            if (!face.alive || face.topoId.tag() != name) continue;
+            if (found != nullptr) return nullptr;
+            found = &face;
+        }
     }
-    const std::vector<topo::Vertex*> corners = topo::faceVertices(&face);
-    if (corners.empty()) return std::nullopt;
-    const geo::Interval u = surface->uRange();
-    const double along = surface->invert(corners.front()->point).y;
-    return model::DrawingProjection::toView(
-        view.projection, surface->evaluate(u.min + (u.max - u.min) * turn, along));
+    return found;
 }
 
-/// The outline among @p view's lines that the numbered line @p edge is now: its face's. Where the
-/// face has more than one there, any of them says the same of it, for a length (@p isLength) only
-/// if they are all straight and as long as each other; the one on the side of the face that the
-/// line was on is taken, where its number tells. Empty where the face has none, or they differ.
-std::string outlineOf(const model::DrawingView& view, const model::DrawnBodies& bodies,
-                      const std::string& edge, bool isLength) {
-    const std::string face = edge.substr(0, lineNumberIn(edge));
-    const std::string prefix = face + "/outline:";
-    std::map<std::string, std::vector<const model::ProjectedEdge*>> outlines;
-    double shortest = std::numeric_limits<double>::max();
-    double longest = 0.0;
-    for (const model::ProjectedEdge& e : view.edges) {
-        const std::string& tag = e.sourceEdge.tag();
-        if (tag.compare(0, prefix.size(), prefix) != 0) continue;
-        outlines[tag].push_back(&e);
-        shortest = std::min(shortest, e.span);
-        longest = std::max(longest, e.span);
+/// Where @p face begins and ends round its surface, where nothing is cut out of it: it is all that
+/// there is between the two and between two circles, so that each line along it is as long as every
+/// other. None of any other face, nor of one whose surface has no straight lines round an axis.
+std::optional<geo::Interval> wholeBand(const topo::Face& face) {
+    const geo::Surface* surface = face.exactSurface.get();
+    if (surface == nullptr || face.outerLoop == nullptr || !face.innerLoops.empty()) {
+        return std::nullopt;
     }
-    if (outlines.empty()) return {};
-    constexpr double kAsLong = 1e-9;
-    if (isLength && !(shortest > 0.0 && longest - shortest <= kAsLong * longest)) return {};
-    std::string best = outlines.begin()->first;
-    const std::optional<double> turn = turnOf(edge);
-    if (outlines.size() == 1 || !turn) return best;
-    for (const topo::Solid* solid : bodies.solids()) {
-        const auto found =
-            std::find_if(solid->faces().begin(), solid->faces().end(), [&face](const auto& f) {
-                return f.alive && model::logicalFace(f.topoId.tag()) == face;
-            });
-        if (found == solid->faces().end()) continue;
-        const std::optional<math::Vec2> place = placeAt(view, *found, *turn);
-        if (!place) break;
-        double nearest = std::numeric_limits<double>::max();
-        for (const auto& [name, lines] : outlines) {
-            for (const model::ProjectedEdge* e : lines) {
-                const double away = e->distanceTo(*place);
-                if (away < nearest) {
-                    nearest = away;
-                    best = name;
-                }
+    if (surface->kind() != geo::SurfaceKind::Cylinder &&
+        surface->kind() != geo::SurfaceKind::Cone) {
+        return std::nullopt;
+    }
+    constexpr double kNear = 1e-6;  // of a turn, and of the face's height
+    struct Rim {
+        double from, to, height;
+    };
+    std::vector<Rim> rims;
+    std::vector<double> sides;                // round the surface
+    std::vector<const topo::Edge*> sideOnes;  // whose they are
+    double low = std::numeric_limits<double>::max();
+    double high = std::numeric_limits<double>::lowest();
+    const topo::HalfEdge* const start = face.outerLoop->halfEdge;
+    const topo::HalfEdge* he = start;
+    do {
+        if (he == nullptr || he->pcurve == nullptr || he->twin == nullptr) return std::nullopt;
+        std::array<math::Vec2, 4> at;
+        double left = std::numeric_limits<double>::max();
+        double right = std::numeric_limits<double>::lowest();
+        for (std::size_t i = 0; i < at.size(); ++i) {
+            const double part = static_cast<double>(i) / static_cast<double>(at.size() - 1);
+            at[i] =
+                he->pcurve->evaluate(he->pcurveStart + (he->pcurveEnd - he->pcurveStart) * part);
+            left = std::min(left, at[i].x);
+            right = std::max(right, at[i].x);
+            low = std::min(low, at[i].y);
+            high = std::max(high, at[i].y);
+        }
+        if (right - left > kNear) {
+            for (const math::Vec2& p : at) rims.push_back({left, right, p.y});
+        } else if (he->twin->face != &face) {  // not the line that it is cut open along
+            if (std::find(sideOnes.begin(), sideOnes.end(), he->edge) == sideOnes.end()) {
+                sideOnes.push_back(he->edge);
+                sides.push_back(at.front().x);
             }
         }
-        break;
+        he = he->next;
+    } while (he != start);
+    const double tall = high - low;
+    if (!(tall > 0.0)) return std::nullopt;
+    double from = std::numeric_limits<double>::max();
+    double turn = 0.0;  // along the lower one of its circles, each rim of it told of as four are
+    for (const Rim& rim : rims) {
+        const bool isLow = std::abs(rim.height - low) <= kNear * tall;
+        if (!isLow && std::abs(rim.height - high) > kNear * tall) return std::nullopt;
+        if (!isLow) continue;
+        turn += (rim.to - rim.from) / 4.0;
+        from = std::min(from, rim.from);
+    }
+    // A step in a rim is a side as well.
+    if (sides.empty()) return geo::Interval{from, from + turn};
+    if (sides.size() != 2) return std::nullopt;
+    for (const double side : sides) {
+        // The one that it goes on from.
+        const auto goesOn = [&](const Rim& rim) {
+            return std::abs(rim.from - side) <= kNear && std::abs(rim.height - low) <= kNear * tall;
+        };
+        if (std::any_of(rims.begin(), rims.end(), goesOn)) {
+            return geo::Interval{side, side + turn};
+        }
+    }
+    return std::nullopt;
+}
+
+/// The line along @p face at @p turn round its surface: a point of it, where the face is widest (a
+/// cone's lines meet at its tip), and how far that is from the axis.
+std::pair<math::Vec3, double> lineOf(const topo::Face& face, double turn) {
+    math::Vec3 place;
+    double radius = -1.0;
+    for (const topo::Vertex* corner : topo::faceVertices(&face)) {
+        const double v = face.exactSurface->invert(corner->point).y;
+        const math::Vec3 there = face.exactSurface->evaluate(turn, v);
+        const double wide =
+            0.5 * (there - face.exactSurface->evaluate(turn + math::kPi, v)).length();
+        if (wide <= radius) continue;
+        radius = wide;
+        place = there;
+    }
+    return {place, radius};
+}
+
+/// Whether @p face, all of it from @p band's one side to its other, was cut into as many facets as
+/// @p line says; or something is cut out of it no longer, or its size is another.
+bool isAsItWas(const topo::Face& face, const geo::Interval& band, const LineNumber& line) {
+    if (!(line.chordTolerance > 0.0)) return true;  // it does not say
+    const double radius = lineOf(face, band.min).second;
+    model::ChordResolution fine;
+    fine.chordTolerance = line.chordTolerance;
+    const double sweep = band.max - band.min;
+    const int facets =
+        std::max(model::ChordResolution().stepsFor(radius, sweep), fine.stepsFor(radius, sweep));
+    return std::abs(facets - line.facets) <= 1;
+}
+
+/// The outline among @p view's lines that the numbered line @p edge is now: its face's, on the side
+/// that the line was on where it has more than one, as nearly as the number tells. Empty where the
+/// face has none. A length (@p isLength) was that of the line, so it is on one alone of a face that
+/// has nothing cut out of it, whose every line is as long, and had nothing then: of any other the
+/// number does not tell how long the line was.
+std::string outlineOf(const model::DrawingView& view, const model::DrawnBodies& bodies,
+                      const std::string& edge, bool isLength) {
+    const std::string name = edge.substr(0, lineNumberIn(edge));
+    const std::string prefix = name + "/outline:";
+    std::map<std::string, std::vector<const model::ProjectedEdge*>> outlines;
+    for (const model::ProjectedEdge& e : view.edges) {
+        const std::string& tag = e.sourceEdge.tag();
+        if (tag.compare(0, prefix.size(), prefix) == 0) outlines[tag].push_back(&e);
+    }
+    if (outlines.empty()) return {};
+    const topo::Face* face = faceNamed(bodies, name);
+    const std::optional<geo::Interval> band = face != nullptr ? wholeBand(*face) : std::nullopt;
+    const std::optional<LineNumber> line = numberOf(edge);
+    if (isLength && (!band || !line || !isAsItWas(*face, *band, *line))) return {};
+    std::string best = outlines.begin()->first;
+    if (outlines.size() == 1 || !band || !line) return best;
+    const double sweep = line->chordTolerance > 0.0 ? band->max - band->min : math::kTwoPi;
+    const math::Vec2 seen = model::DrawingProjection::toView(
+        view.projection, lineOf(*face, band->min + sweep * line->number / line->facets).first);
+    double least = std::numeric_limits<double>::max();
+    for (const auto& [tag, lines] : outlines) {
+        for (const model::ProjectedEdge* e : lines) {
+            const double away = e->distanceTo(seen);
+            if (!(away < least)) continue;
+            least = away;
+            best = tag;
+        }
     }
     return best;
 }

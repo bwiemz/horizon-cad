@@ -1982,7 +1982,8 @@ std::vector<std::optional<std::size_t>> shellsCut(const topo::Solid& facets,
     for (const auto& shell : facets.shells()) {
         from.emplace_back();
         for (const Face* face : shell.faces) {
-            if ((from.back() = shellOf(face->topoId.tag()))) break;
+            from.back() = shellOf(face->topoId.tag());
+            if (from.back()) break;
         }
     }
     return from;

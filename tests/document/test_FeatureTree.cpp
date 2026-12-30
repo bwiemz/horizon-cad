@@ -951,6 +951,38 @@ TEST(FeatureTreeTest, AFailedFeatureLeavesThePartBeforeIt) {
     EXPECT_NEAR(hz::model::MassPropertiesCalculator::compute(*result.solid).volume, 400.0, 1e-6);
 }
 
+// Joined one after another where the bodies there run into each other, what a feature makes had its
+// first half left in the part where the second could not be joined: none of it is.
+TEST(FeatureTreeTest, AJoinThatFailsHalfWayLeavesThePartBeforeIt) {
+    FeatureTree tree;
+    tree.addFeature(PrimitiveFeature::makeBox(100, 10, 10));
+    auto over = PrimitiveFeature::makeBox(10, 10, 10);
+    ASSERT_TRUE(over->setVector("basePoint", Vec3(45, 5, 0)));
+    over->setOperation(BodyOperation::NewBody);
+    tree.addFeature(std::move(over));
+    const double before = hz::model::MassPropertiesCalculator::compute(*tree.build()).volume;
+
+    auto sketch = std::make_shared<Sketch>(
+        hz::draft::SketchPlane(Vec3(0, 0, 5), Vec3(0, 0, 1), Vec3(1, 0, 0)));
+    const auto rectangle = [&sketch](const Vec2& a, const Vec2& c) {
+        const std::vector<Vec2> at{a, Vec2(c.x, a.y), c, Vec2(a.x, c.y)};
+        for (std::size_t i = 0; i < 4; ++i) {
+            sketch->addEntity(std::make_shared<DraftLine>(at[i], at[(i + 1) % 4]));
+        }
+    };
+    rectangle({5, 5}, {8, 20});
+    rectangle({80, 5}, {100 + 2e-5, 9});  // past the end by next to nothing
+    auto both = std::make_unique<ExtrudeFeature>(sketch, Vec3(0, 0, 1), 12.0);
+    both->setOperation(BodyOperation::Join);
+    tree.addFeature(std::move(both));
+
+    const BuildResult result = tree.buildWithDiagnostics();
+    ASSERT_EQ(result.failedFeatureIndex, 2);
+    EXPECT_EQ(result.bodies, 2u);
+    ASSERT_NE(result.solid, nullptr);
+    EXPECT_NEAR(hz::model::MassPropertiesCalculator::compute(*result.solid).volume, before, 1e-6);
+}
+
 // Nothing before the failing feature: no solid, but still the reason.
 TEST(FeatureTreeTest, AFailedFirstFeatureLeavesNothing) {
     FeatureTree tree;

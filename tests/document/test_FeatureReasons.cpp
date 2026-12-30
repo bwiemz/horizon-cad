@@ -111,6 +111,39 @@ TEST(FeatureReasonsTest, ImpossiblePrimitiveDimensionsSaySo) {
     EXPECT_TRUE(contains(message, "dimensions")) << message;
 }
 
+// A feature that works on what the part has, with nothing there yet: it says that.
+TEST(FeatureReasonsTest, AFeatureWithNoBodyToWorkOnSaysSo) {
+    using hz::topo::TopologyID;
+    using Made = std::unique_ptr<hz::doc::Feature>;
+    std::vector<std::pair<Made, const char*>> all;
+    const auto add = [&all](Made made, const char* why) { all.emplace_back(std::move(made), why); };
+    const auto edge = [] {
+        return std::vector<TopologyID>{TopologyID::fromTag("box/edge:front|top")};
+    };
+    add(std::make_unique<hz::doc::DraftFeature>(Vec3(0, 0, 1), Vec3(0, 0, 0),
+                                                5.0 * hz::math::kDegToRad),
+        "there is no body to draft");
+    add(std::make_unique<hz::doc::ShellFeature>(1.0, std::vector<TopologyID>{}),
+        "there is no body to shell");
+    add(std::make_unique<hz::doc::ShellFeature>(
+            1.0, std::vector<TopologyID>{TopologyID::fromTag("box/top")}),
+        "there is no body to shell");
+    add(std::make_unique<hz::doc::FilletFeature>(edge(), 1.0), "there is no body to fillet");
+    add(std::make_unique<hz::doc::ChamferFeature>(edge(), 1.0), "there is no body to chamfer");
+    add(hz::doc::HoleFeature::make("box/top", Vec3(1, 1, 1), 1.0, 1.0), "");
+    add(hz::doc::MirrorFeature::make(Vec3(0, 0, 0), Vec3(1, 0, 0)), "there is no body to mirror");
+    add(hz::doc::PatternFeature::makeLinear(Vec3(1, 0, 0), 5.0, 3), "there is no body to pattern");
+    add(std::make_unique<hz::doc::BooleanFeature>(hz::model::BooleanType::Union),
+        "there are no bodies to combine");
+    for (auto& [feature, why] : all) {
+        SCOPED_TRACE(feature->name());
+        Document doc;
+        doc.featureTree().addFeature(std::move(feature));
+        const std::string message = failureAt(doc, 0);
+        EXPECT_TRUE(contains(message, std::string(" failed: ") + why)) << message;
+    }
+}
+
 TEST(FeatureReasonsTest, ASweepWithoutAPathSaysSo) {
     Document doc;
     doc.featureTree().addFeature(

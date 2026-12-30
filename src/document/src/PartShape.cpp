@@ -252,32 +252,21 @@ public:
     }
 
     /// The same as the mesher takes it, after so many tries (@p times) at which a face could not be
-    /// meshed so: twice as far each time from a finer one than the usual, and the usual at once in
-    /// place of a coarser.
+    /// meshed so: twice as coarse each time, and never coarser than the usual.
     model::MeshFineness of(const topo::Face& face, int times) const {
         const DrawnFineness* asked = askedOf(face);
         if (asked == nullptr) return m_usual;
         model::MeshFineness own = m_usual;
         const double coarser = std::exp2(times);
         if (asked->chordTolerance > 0.0) {
-            own.chordTolerance = std::max(asked->chordTolerance, m_finest);
-            if (own.chordTolerance > m_usual.chordTolerance) return times > 0 ? m_usual : own;
             own.chordTolerance =
-                std::min(own.chordTolerance * coarser * coarser, m_usual.chordTolerance);
-            return own;
+                std::min(std::max(asked->chordTolerance, m_finest) * coarser * coarser,
+                         m_usual.chordTolerance);
+        } else {
+            // The mesher's chords turn by half the angle between two of its triangles.
+            own.maxAngle =
+                std::min(4.0 * math::kPi / asked->segmentsPerTurn * coarser, m_usual.maxAngle);
         }
-        // The mesher's chords turn by half the angle between two of its triangles.
-        own.maxAngle = std::min(4.0 * math::kPi / asked->segmentsPerTurn, math::kPi);
-        if (own.maxAngle < m_usual.maxAngle) {
-            own.maxAngle = std::min(own.maxAngle * coarser, m_usual.maxAngle);
-            return own;
-        }
-        if (times > 0) return m_usual;
-        // So few of them stand farther off a round face than the tolerance lets them, of which the
-        // mesher gives each direction half.
-        const double off =
-            widestRadius(face) * (1.0 - std::cos(math::kPi / asked->segmentsPerTurn));
-        own.chordTolerance = std::max(own.chordTolerance, 2.01 * off);
         return own;
     }
 
@@ -293,37 +282,6 @@ public:
     }
 
 private:
-    /// The radius of the widest circle on @p face's surface; 0 for one that has none, or whose are
-    /// not known.
-    static double widestRadius(const topo::Face& face) {
-        const geo::Surface* surface = face.exactSurface.get();
-        if (const auto* cylinder = dynamic_cast<const geo::Cylinder*>(surface)) {
-            return cylinder->radius();
-        }
-        if (const auto* sphere = dynamic_cast<const geo::Sphere*>(surface)) return sphere->radius();
-        if (const auto* torus = dynamic_cast<const geo::Torus*>(surface)) {
-            return torus->majorRadius() + torus->minorRadius();
-        }
-        const auto* cone = dynamic_cast<const geo::Cone*>(surface);
-        if (cone == nullptr || face.outerLoop == nullptr) return 0.0;
-        // At its corners: it has one on each of its rims.
-        double widest = 0.0;
-        const geo::Frame& frame = cone->frame();
-        std::vector<const topo::Wire*> loops{face.outerLoop};
-        loops.insert(loops.end(), face.innerLoops.begin(), face.innerLoops.end());
-        for (const topo::Wire* loop : loops) {
-            const topo::HalfEdge* he = loop != nullptr ? loop->halfEdge : nullptr;
-            const topo::HalfEdge* const start = he;
-            while (he != nullptr && he->origin != nullptr) {
-                const math::Vec3 from = he->origin->point - frame.origin;
-                widest = std::max(widest, (from - frame.z * from.dot(frame.z)).length());
-                he = he->next;
-                if (he == start) break;
-            }
-        }
-        return widest;
-    }
-
     const std::map<std::string, DrawnFineness>& m_asked;
     model::MeshFineness m_usual;
     double m_finest;

@@ -131,6 +131,40 @@ void sampleBetween(const geo::Curve3& curve, double t0, double t1, const MeshFin
     }
 }
 
+/// @p solid meshed as @p options say, one fineness for all of it; each face that cannot be, finer
+/// than that: one whose tolerance is wider than itself may be drawn by a finer one alone.
+/// @p options say then how fine each face is.
+std::vector<FaceMesh> meshOrFiner(const topo::Solid& solid, MeshOptions& options) {
+    constexpr int kFinerTries = 2;
+    constexpr double kFiner = 4.0;  // times as fine, each
+    std::vector<FaceMesh> meshes = TrimmedFaceMesher::meshSolid(solid, options);
+    std::unordered_map<const topo::Face*, MeshFineness> finer;
+    for (int i = 0; i < kFinerTries; ++i) {
+        std::size_t found = 0;
+        for (const FaceMesh& mesh : meshes) {
+            if (mesh.problem.empty()) continue;
+            finer.emplace(mesh.face, options).first->second.chordTolerance /= kFiner;
+            ++found;
+        }
+        if (found == 0 || (options.cancelled != nullptr && *options.cancelled)) break;
+        MeshOptions tried = options;
+        const MeshFineness usual = options;
+        tried.finenessOf = [finer, usual](const topo::Face& face) {
+            const auto it = finer.find(&face);
+            return it != finer.end() ? it->second : usual;
+        };
+        std::vector<FaceMesh> again = TrimmedFaceMesher::meshSolid(solid, tried);
+        const auto left = static_cast<std::size_t>(
+            std::count_if(again.begin(), again.end(),
+                          [](const FaceMesh& mesh) { return !mesh.problem.empty(); }));
+        if (left > found) break;
+        meshes = std::move(again);
+        options = std::move(tried);
+        if (left == 0) break;
+    }
+    return meshes;
+}
+
 /// The edges the part shows, as polylines along their curves. An edge with its face on both sides
 /// (a seam of a periodic face) is never one.
 void appendEdges(const topo::Solid& solid, const MeshOptions& options, geo::MeshData& out) {
@@ -207,7 +241,9 @@ geo::MeshData SolidTessellator::tessellate(
     options.finenessOf = finenessOf;
     options.cancelled = cancelled;
     if (problem != nullptr) problem->clear();
-    for (const FaceMesh& mesh : TrimmedFaceMesher::meshSolid(solid, options)) {
+    const std::vector<FaceMesh> meshes =
+        finenessOf ? TrimmedFaceMesher::meshSolid(solid, options) : meshOrFiner(solid, options);
+    for (const FaceMesh& mesh : meshes) {
         const std::string& tag = mesh.face->topoId.tag();
         if (!mesh.problem.empty() && problem != nullptr && problem->empty()) {
             *problem = tag + ": " + mesh.problem;

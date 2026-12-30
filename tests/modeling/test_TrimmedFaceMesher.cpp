@@ -42,6 +42,7 @@
 #include "horizon/modeling/ExactPrimitives.h"
 #include "horizon/modeling/ExactRevolve.h"
 #include "horizon/modeling/MassProperties.h"
+#include "horizon/modeling/Naming.h"
 #include "horizon/modeling/Pattern.h"
 #include "horizon/modeling/TrimmedFaceMesher.h"
 #include "horizon/topology/ExactTolerance.h"
@@ -1824,6 +1825,134 @@ TEST(TrimmedFaceMesher, AThinRingAtACoarseToleranceIsMeshed) {
         EXPECT_LE(meshes[0].triangles.size(), 25000u);
         EXPECT_LE(worstNeighbourAngle(meshes), options.maxAngle + 1e-12);
     }
+}
+
+// A small hole through the round of a wide rim, and through a thin ring: a step along either is
+// many times as long as the way between its rows. Where the rows were as far apart to Delaunay as
+// their points, the hole's edge was joined to points far along the row, and halved for them until
+// its face had ten times the triangles of the round without it, or was not drawn.
+TEST(TrimmedFaceMesher, ASmallHoleInALongThinFaceIsMeshed) {
+    const auto drilled = [](const topo::Solid& body, const Vec3& at, double radius) {
+        const auto tool = model::exact::makeCylinder(
+            geo::Frame::fromAxis({at.x, at.y, at.z - 10.0}, {0, 0, 1}), radius, 20.0);
+        auto cut = model::exact::combine(body, *tool, model::BooleanType::Subtract);
+        EXPECT_EQ(cut.bodies.size(), 1u) << cut.reason;
+        return cut.bodies.empty() ? nullptr : std::move(cut.bodies.front());
+    };
+    const auto rounded = [](double radius, double round) {
+        const auto pin =
+            model::exact::makeCylinder(geo::Frame::fromAxis({0, 0, 0}, {0, 0, 1}), radius, 5.0);
+        model::nameEdgesLogically(*pin);
+        const topo::Edge* rim = nullptr;
+        for (const topo::Edge& e : pin->edges()) {
+            if (e.halfEdge->face != e.halfEdge->twin->face && e.halfEdge->origin->point.z > 4.0) {
+                rim = &e;
+            }
+        }
+        auto made = model::exact::fillet(*pin, {{rim->topoId, round}}, "round");
+        EXPECT_EQ(made.bodies.size(), 1u) << made.reason;
+        return made.bodies.empty() ? nullptr : std::move(made.bodies.front());
+    };
+    struct Case {
+        const char* what;
+        std::unique_ptr<topo::Solid> body;
+        Vec3 at;
+        double radius;
+        std::size_t most;
+    };
+    const auto around = [](double from, double angle) {
+        return Vec3(from * std::cos(angle), from * std::sin(angle), 0.0);
+    };
+    std::vector<Case> cases;
+    cases.push_back({"a pin of 10, round 0.3", rounded(10.0, 0.3), around(9.85, 1.0), 0.06, 3000});
+    cases.push_back({"a pin of 25, round 0.2", rounded(25.0, 0.2), around(25.0, 0.3), 1.0, 9000});
+    cases.push_back({"a pin of 60, round 0.2", rounded(60.0, 0.2), around(57.6, 0.3), 3.0, 9000});
+    cases.push_back(
+        {"a thin ring", makeTorus(geo::Frame{}, 20.0, 0.2), around(20.0, 0.3), 0.1, 9000});
+    for (const Case& c : cases) {
+        SCOPED_TRACE(c.what);
+        ASSERT_NE(c.body, nullptr);
+        const auto part = drilled(*c.body, c.at, c.radius);
+        ASSERT_NE(part, nullptr);
+        MeshOptions options;
+        options.chordTolerance = 0.1;
+        options.maxAngle = 0.5;
+        const auto meshes = meshValid(*part, options, 150.0);
+        std::size_t triangles = 0;
+        for (const FaceMesh& m : meshes) {
+            EXPECT_TRUE(m.problem.empty()) << m.problem;
+            triangles += m.triangles.size();
+        }
+        EXPECT_LE(triangles, c.most);
+        EXPECT_LE(worstNeighbourAngle(meshes), options.maxAngle + 1e-12);
+    }
+}
+
+// The sides of a cut far thinner than the tolerance, sampled at places of their own: the chords of
+// one cross those of the other, straying across the cut, which is no part of the face. It was the
+// other side's that were halved for it, those that cut into the face, and the face was not drawn.
+TEST(TrimmedFaceMesher, AThinCutAcrossARoundSideIsMeshed) {
+    const auto rod =
+        model::exact::makeCylinder(geo::Frame::fromAxis({0, 0, 0}, {0, 0, 1}), 10.0, 40.0);
+    for (const double wide : {0.05, 0.01, 0.002}) {
+        for (const double turned : {0.3, 0.9, 1.3}) {
+            SCOPED_TRACE(std::to_string(wide) + " wide, turned " + std::to_string(turned));
+            const Vec3 along(std::cos(turned), 0.0, std::sin(turned));
+            const Vec3 across(-std::sin(turned), 0.0, std::cos(turned));
+            // From outside the rod to its middle, seen along y.
+            const auto blade = model::exact::makeBox(
+                geo::Frame::fromAxis(Vec3(0, -9, 20) - along * 30.0, across, along), 60.0, 30.0,
+                wide);
+            // A step in one of its sides: that side's edges are sampled from there.
+            const auto step = model::exact::makeBox(
+                geo::Frame::fromAxis(Vec3(0, -9, 20) + along * 1.7, across, along), 0.9, 30.0, 1.0);
+            auto slotted = model::exact::combine(*rod, *blade, model::BooleanType::Subtract);
+            ASSERT_FALSE(slotted.bodies.empty()) << slotted.reason;
+            auto part =
+                model::exact::combine(*slotted.bodies.front(), *step, model::BooleanType::Subtract);
+            ASSERT_FALSE(part.bodies.empty()) << part.reason;
+            MeshOptions options;
+            options.maxAngle = 0.5;
+            for (const double tolerance : {0.4, 0.1, 0.03}) {
+                options.chordTolerance = tolerance;
+                std::size_t triangles = 0;
+                for (const FaceMesh& m : meshValid(*part.bodies.front(), options, 60.0)) {
+                    EXPECT_TRUE(m.problem.empty()) << tolerance << ": " << m.problem;
+                    triangles += m.triangles.size();
+                }
+                EXPECT_LE(triangles, 4000u) << tolerance;
+            }
+        }
+    }
+}
+
+// An edge read from a file may stand off its face, by as much as its tolerance says: so do the
+// points it is meshed with, and no finer sampling brings them nearer.
+TEST(TrimmedFaceMesher, AnEdgeThatStandsOffItsFaceIsMeshed) {
+    const auto rod = model::exact::makeCylinder(geo::Frame{}, 2000.0, 4000.0);
+    for (topo::Face& face : rod->faces()) {
+        const auto* plane = dynamic_cast<const geo::Plane*>(face.exactSurface.get());
+        if (plane == nullptr || plane->frame().origin.z < 1.0) continue;
+        geo::Frame off = plane->frame();
+        off.origin = off.origin + Vec3(0, 0, 1.0);
+        face.exactSurface = std::make_shared<geo::Plane>(off);
+    }
+    for (topo::Edge& edge : rod->edges()) {
+        if (edge.halfEdge->origin->point.z > 1.0) edge.tolerance = 1.0;
+    }
+    for (topo::Vertex& vertex : rod->vertices()) {
+        if (vertex.point.z > 1.0) vertex.tolerance = 1.0;
+    }
+    MeshOptions options;
+    options.chordTolerance = 0.1;
+    options.maxAngle = 0.5;
+    std::size_t triangles = 0;
+    for (const FaceMesh& m : meshValid(*rod, options, 4000.0)) {
+        EXPECT_TRUE(m.problem.empty()) << m.problem;
+        triangles += m.triangles.size();
+    }
+    EXPECT_GT(triangles, 100u);
+    EXPECT_LT(triangles, 8000u);
 }
 
 TEST(TrimmedFaceMesher, AGridTooFineForDoublesSaysSoPromptly) {

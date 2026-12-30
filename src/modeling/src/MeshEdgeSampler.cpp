@@ -577,7 +577,9 @@ void EdgeSampler::suitEdge(const Edge& e, EdgeSamples& es) {
                 const Vec2 b = h->pcurve->evaluate(ps[k + 1]);
                 const Vec2 c = h->pcurve->evaluate(0.5 * (ps[k] + ps[k + 1]));
                 const Vec2 m = (a + b) * 0.5;
-                if (distanceToSegment(s.evaluate(m.x, m.y), pts[k], pts[k + 1]) > sideTolerance() ||
+                // The points are the edge's, which may be as far off the face as its tolerance.
+                if (distanceToSegment(s.evaluate(m.x, m.y), pts[k], pts[k + 1]) >
+                        sideTolerance() + e.tolerance ||
                     turns(s, facePlan, a, c, b) || spansRows(facePlan, a, b)) {
                     halve[forward ? k : pts.size() - 2 - k] = true;
                     any = true;
@@ -709,13 +711,24 @@ void EdgeSampler::ownSteps(const geo::Surface& s, const Vec2& lo, const Vec2& hi
     const bool alike = static_cast<double>(rows) * most / same <= points;
     if (alike) sp.rowSteps.assign(rows, same);
     // Rows as far apart in w as their points are: a cell is as high as it is wide wherever it is,
-    // and Delaunay joins each row to the next.
+    // and Delaunay joins each row to the next. Where a cell is in space much longer than it is
+    // high, as on a thin ring or the round of a wide rim, the rows are nearer: beside a small cut
+    // in it, Delaunay would join the cut's edge to points far along the row, which it turns too far
+    // from, and the edge would be halved again and again for them.
+    constexpr double kLong = 5.0;     // times as long as high, from which they are nearer
+    constexpr double kNearest = 2.0;  // times as near, at most
     const double scale = byColumns ? sp.sv : sp.su;
     sp.lineW.assign(1, 0.0);
     for (std::size_t j = 1; j < sp.lines.size(); ++j) {
         const double gap = sp.lines[j] - sp.lines[j - 1];
-        const double wide = alike ? same : stepsAt(sp.lines[j - 1] + 0.5 * gap).own;
-        sp.lineW.push_back(sp.lineW.back() + scale * wide * gap / sp.apart);
+        const double mid = sp.lines[j - 1] + 0.5 * gap;
+        const double wide = alike ? same : stepsAt(mid).own;
+        const auto d = byColumns ? s.derivatives(mid, along(lo)) : s.derivatives(along(lo), mid);
+        const double length = (byColumns ? d.dv : d.du).length() * wide;
+        const double height = (byColumns ? d.du : d.dv).length() * gap;
+        const double nearer =
+            height > 0.0 ? std::clamp(length / (kLong * height), 1.0, kNearest) : 1.0;
+        sp.lineW.push_back(sp.lineW.back() + scale * wide * gap / (sp.apart * nearer));
     }
 }
 

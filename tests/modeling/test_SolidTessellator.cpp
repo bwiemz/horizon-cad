@@ -21,10 +21,12 @@
 #include "horizon/math/Constants.h"
 #include "horizon/math/Mat4.h"
 #include "horizon/math/Vec3.h"
+#include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/ExactPrimitives.h"
 #include "horizon/modeling/MassProperties.h"
 #include "horizon/modeling/Pattern.h"
 #include "horizon/modeling/SolidTessellator.h"
+#include "horizon/modeling/TrimmedFaceMesher.h"
 #include "horizon/topology/ExactTolerance.h"
 #include "horizon/topology/HalfEdge.h"
 #include "horizon/topology/Solid.h"
@@ -453,4 +455,42 @@ TEST(SolidTessellatorTest, TheDisplayToleranceStepsByAQuarterOctave) {
     EXPECT_EQ(SolidTessellator::displayTolerance(1130.0),
               SolidTessellator::displayTolerance(1330.0))
         << "0.1 x 2^(3/4) from 1121 to 1333 across";
+}
+
+// A ring as thin as the tolerance with a pinhole in it: at that tolerance the mesher finds no way
+// round the hole, and at a quarter of it does. It was left out of the drawing, and not exported.
+TEST(SolidTessellatorTest, AFaceThatCannotBeMeshedIsTriedFiner) {
+    struct Case {
+        double ring;  // its minor radius; its major is 10
+        double hole;
+        double along;   // the angle along the ring
+        double around;  // and round its section
+    };
+    bool needed = false;
+    for (const Case& c : {Case{0.107, 0.01, 2.416, 3.287}, Case{0.108, 0.019, 1.62, 2.606},
+                          Case{0.101, 0.011, 2.057, 3.295}}) {
+        SCOPED_TRACE(c.ring);
+        const Vec3 out(std::cos(c.along), std::sin(c.along), 0.0);
+        const Vec3 way = out * std::cos(c.around) + Vec3(0, 0, std::sin(c.around));
+        const auto ring = exact::makeTorus(hz::geo::Frame{}, 10.0, c.ring);
+        const auto pin = exact::makeCylinder(
+            hz::geo::Frame::fromAxis(out * 10.0 + way * (0.5 * c.ring), way,
+                                     Vec3(-std::sin(c.along), std::cos(c.along), 0.0)),
+            c.hole, c.ring);
+        const auto cut = exact::combine(*ring, *pin, BooleanType::Subtract);
+        ASSERT_EQ(cut.bodies.size(), 1u) << cut.reason;
+        const auto& part = *cut.bodies.front();
+
+        MeshOptions options;
+        options.chordTolerance = 0.1;
+        options.maxAngle = SolidTessellator::kDisplayMaxAngle;
+        for (const FaceMesh& mesh : TrimmedFaceMesher::meshSolid(part, options)) {
+            needed = needed || !mesh.problem.empty();
+        }
+        std::string problem;
+        const auto mesh = SolidTessellator::tessellate(part, 0.1, &problem);
+        EXPECT_TRUE(problem.empty()) << problem;
+        EXPECT_EQ(mesh.faceTags.size(), part.faces().size());
+    }
+    EXPECT_TRUE(needed) << "each is meshed at the first try now: this says nothing";
 }

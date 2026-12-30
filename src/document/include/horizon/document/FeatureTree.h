@@ -214,17 +214,19 @@ struct BuildContext {
     std::vector<const Feature*> before;
 };
 
-/// How finely the faces of one feature are drawn, where that is not as every other's are. It says
-/// nothing of the shape, nor of anything made of it but its picture.
+/// How finely the faces of one feature are drawn, where that is finer than every other's are. It
+/// says nothing of the shape, nor of anything made of it but its picture. None is drawn coarser:
+/// a part was cut by such a count once, and drawn round however few it asked for.
 struct DrawnFineness {
     /// Chords a turn; 0 for as many as any other face has (model::SolidTessellator).
     int segmentsPerTurn = 0;
-    /// The most any chord may stand off the surface; 0 for as much as any other's.
+    /// The most any chord may stand off the surface, where that is less than any other's may; 0 for
+    /// as much as they.
     double chordTolerance = 0.0;
 
     bool isAsAnyOther() const { return segmentsPerTurn == 0 && !(chordTolerance > 0.0); }
     /// As @p segments and @p chordTolerance of a feature ask, of which the tolerance, where it is
-    /// above 0, is what counts: every count near the usual is the usual.
+    /// above 0, is what counts: every count up to the usual is the usual.
     static DrawnFineness of(int segments, double chordTolerance);
 };
 

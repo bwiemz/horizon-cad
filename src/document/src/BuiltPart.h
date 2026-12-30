@@ -55,7 +55,8 @@ public:
     Applied start(const Feature& feature, std::unique_ptr<topo::Solid> made, std::string* reason);
     /// Combines the body @p made of @p feature with the part, as the feature's operation says
     /// (model::exact::combine), each body of the part that the tool's box meets, the others left as
-    /// they are. The first body is the part, though it was to be joined to one.
+    /// they are. The first body is the part, though it was to be joined to one. Failed, the part
+    /// is as it was, or none of it is left.
     Applied combine(const Feature& feature, std::unique_ptr<topo::Solid> made, std::string* reason);
 
     // What the features that make no body of their own do to it. Where one of these fails, with
@@ -157,7 +158,8 @@ private:
                             std::string* reason);
     /// Adds @p more beside the bodies there are, whatever they overlap.
     void keepBeside(std::vector<Body> more);
-    /// Each changes the bodies only once it has worked.
+    /// Each changes the bodies only once it has worked; of several joined in turn, none is left
+    /// where the first were and another could not be.
     Applied add(BodyOperation operation, const Feature& feature, std::unique_ptr<topo::Solid> made,
                 std::string* reason);
     bool combineExact(BodyOperation operation, Tool tool, std::string* reason);

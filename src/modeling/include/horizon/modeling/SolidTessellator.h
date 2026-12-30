@@ -41,6 +41,8 @@ public:
     /// their curves.
     /// @param tolerance  Chord-height tolerance of the faces and the edges, absolute. The angle is
     ///                   kDisplayMaxAngle, whatever the tolerance.
+    /// A face that cannot be meshed at @p tolerance is tried at a quarter of it, and at a quarter
+    /// of that.
     /// Nothing is thrown for a face that cannot be meshed: it is left out of the mesh, and with
     /// @p problem given, that says which and why ("<tag>: <reason>"; empty when every face was
     /// meshed). A seam (an edge with the face on both sides) is not shown. @p cancelled is looked

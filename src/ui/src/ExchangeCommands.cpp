@@ -46,13 +46,15 @@ namespace hz::ui {
 namespace {
 
 /// The mesh @p part's build kept (Document::mesh, made at the part's display tolerance,
-/// model::SolidTessellator::displayTolerance) where that is @p tolerance, compared exactly, and no
-/// feature asks to be drawn otherwise: what an export at that tolerance writes, not meshed again.
-/// Null otherwise.
+/// model::SolidTessellator::displayTolerance) where that is @p tolerance, compared exactly, no
+/// feature asks to be drawn otherwise and all of its faces could be meshed: what an export at that
+/// tolerance writes, not meshed again. Null otherwise: meshed for the export, a face that cannot
+/// be is its refusal, not a hole in the file.
 std::shared_ptr<const geo::MeshData> keptMeshAt(const doc::Document& part, double tolerance) {
     const topo::Solid* solid = part.solid();
     std::shared_ptr<const geo::MeshData> mesh = part.mesh();
     if (solid == nullptr || mesh == nullptr || !part.isDrawnAlike()) return nullptr;
+    if (part.partNoteKind() == doc::PartNoteKind::NotDrawn) return nullptr;
     // The very tolerance it was meshed at, or not this mesh: compared exactly, not within a
     // margin.
     if (model::SolidTessellator::displayTolerance(*solid) != tolerance) return nullptr;

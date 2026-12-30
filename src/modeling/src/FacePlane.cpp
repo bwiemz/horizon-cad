@@ -134,6 +134,24 @@ std::optional<FacePlane> planeOfFace(const std::vector<const topo::Solid*>& soli
         }
     }
     if (pieces.empty()) pieces = std::move(flush);
+    if (pieces.empty()) {
+        // One facet of a face, by a name from before a part had none: the face itself is there.
+        const std::size_t facet = name.rfind("/facet:");
+        if (facet != std::string::npos && facet > 0 &&
+            name.find('/', facet + 1) == std::string::npos) {
+            const std::string whole = name.substr(0, facet);
+            for (const topo::Solid* solid : solids) {
+                for (const topo::Face& face : solid->faces()) {
+                    if (!face.alive || wholeFaceName(face.topoId.tag()) != whole) continue;
+                    if (!planeOf(face)) {
+                        if (why != nullptr) *why = "was one flat of a side that is curved now";
+                        return std::nullopt;
+                    }
+                    pieces.emplace_back(&face, solid);
+                }
+            }
+        }
+    }
     std::optional<FacePlane> plane;
     double size = 1.0;  // how far apart its pieces are, for the tolerance
     for (const auto& [face, solid] : pieces) {

@@ -26,11 +26,25 @@ work, not "post-1.0".
   changed and no more, so a fillet on one edge of a part with 2,000 faces takes
   an eighth of a second, where it took nearly three.
 - **Segments and chord tolerance say how finely a feature is drawn**, and the
-  dialogs call them so. They change neither the part nor its volume. An older
-  part keeps the ones it has, but none is drawn coarser than it was.
+  dialogs call them so. They change neither the part nor its volume, and none
+  makes a feature coarser to look at than the rest of the part. An older part
+  keeps the ones it has, and looks as it did.
+- **A dimension on the outline of a round face** of an older drawing keeps its
+  place where the face has nothing cut out of it. Of any other face the file
+  does not say how long the line was, so the sheet says that the dimension is
+  to be placed again.
 - **Balls and rings are drawn with half the triangles**, as near to their true
   shape as before, and so are the STL, 3MF and GLB files made of them. A thin
   ring at a coarse tolerance could not be drawn at all, and is now.
+- **Faces that could not be drawn.** A round face with a cut thinner than the
+  tolerance across it, and an import whose edges stand well off its faces, are
+  drawn at every tolerance. A part with a face that still cannot be drawn is not
+  exported to STL, 3MF or GLB, and the reason names the face. It was written
+  with a hole there.
+- **A join of several bodies that fails half-way** leaves the part as it was,
+  and not some of them joined.
+- **A fillet, a pattern, a mirror or a cut of nothing** says that there is no
+  body yet.
 - **A blend, a shell or a draft that is refused says where.** Some said only
   what was wrong with the part they would have made. Now each names the face or
   the edge, unless it is about the whole part.

@@ -29,8 +29,9 @@ std::string wholeFaceName(const std::string& tag);
 
 /// The plane of the flat face named @p name in @p solid, a name as
 /// wholeFaceName() gives it: every piece of the face, which must share one
-/// plane. Nullopt, and why in @p why ("is not there", "is no longer flat"),
-/// otherwise.
+/// plane. A facet of a face (`<face>/facet:<k>`), by a name from before parts
+/// were exact, is that face where it is flat. Nullopt, and why in @p why ("is
+/// not there", "is no longer flat"), otherwise.
 std::optional<FacePlane> planeOfFace(const topo::Solid& solid, const std::string& name,
                                      std::string* why = nullptr);
 

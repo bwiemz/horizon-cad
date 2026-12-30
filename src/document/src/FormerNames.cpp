@@ -315,6 +315,8 @@ FormerNames::Read FormerNames::wholeOfFacet(std::string whole, const StoredRefer
                                             const BuildContext& part) {
     if (kept.kind != StoredReference::Kind::Face || !kept.anyPiece) return {{}, kFacetsAnew};
     if (!isThere(kept.kind, whole, part.bodies)) return {{}, kGone};
+    // One facet, of one of them: which is not to be told where a shell or a blend numbered it.
+    if (facesNow(whole, part.bodies).size() > 1) return {{}, kSeveralFaces};
     if (!kept.orAxis && !model::planeOfFace(part.bodies, whole)) return {{}, kRoundNow};
     return {std::move(whole), nullptr};
 }

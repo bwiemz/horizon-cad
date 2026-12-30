@@ -45,7 +45,9 @@ TEST(IntervalBandsTest, EachThatReachesAPlaceIsFound) {
                 }));
                 EXPECT_EQ(met.size(), bands.looksIn(lo, hi));
                 const std::set<std::size_t> once(met.begin(), met.end());
-                if (lo == hi) EXPECT_EQ(once.size(), met.size()) << "of one place, each once";
+                if (lo == hi) {
+                    EXPECT_EQ(once.size(), met.size()) << "of one place, each once";
+                }
                 const auto wanted = those(all, lo, hi);
                 EXPECT_TRUE(std::includes(once.begin(), once.end(), wanted.begin(), wanted.end()));
             }

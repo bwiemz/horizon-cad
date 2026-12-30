@@ -1160,8 +1160,8 @@ TEST(PartShape, ABuildMakesTheExactFacesAndNoMore) {
 }
 
 // Stage 7: a feature's count of chords, or how far one may stand off, says how finely its faces are
-// drawn, and nothing else: the part is the same, and so is what it measures. A count from what a
-// part is drawn with to what a feature is made with is as any other.
+// drawn, and nothing else: the part is the same, and so is what it measures. One that is coarser
+// than a part is drawn with is as none: no feature is drawn coarser than the others.
 TEST(PartShape, AFeaturesCountIsHowFinelyItIsDrawn) {
     const std::string rim = "pin/edge:side|top";
     for (const int count : {3, 4, 8, 12, 25, 26, 32, 33, 64, 200, 1000}) {
@@ -1176,7 +1176,7 @@ TEST(PartShape, AFeaturesCountIsHowFinelyItIsDrawn) {
         const hz::geo::MeshData& mesh = *part.mesh();
         EXPECT_TRUE(isClosed(mesh));
         const std::size_t chords = chordsOf(mesh, rim);
-        if (count >= 26 && count <= 32) {
+        if (count <= 32) {
             EXPECT_TRUE(part.isDrawnAlike());
             EXPECT_GE(chords, 26u);
             EXPECT_LE(chords, 32u);
@@ -1184,13 +1184,13 @@ TEST(PartShape, AFeaturesCountIsHowFinelyItIsDrawn) {
         }
         EXPECT_FALSE(part.isDrawnAlike());
         EXPECT_GE(chords, static_cast<std::size_t>(count));
-        // Eight are the fewest a whole turn is drawn with.
-        EXPECT_LE(chords, static_cast<std::size_t>(std::max(8, 2 * count)));
+        EXPECT_LE(chords, static_cast<std::size_t>(2 * count));
         // No chord of the side farther off than so many are.
         EXPECT_LE(farthestFromCylinder(mesh, "pin/side", 10.0),
                   10.0 * (1.0 - std::cos(kPi / count)) + 1e-5);
     }
-    for (const double tolerance : {1.0, 0.05, 0.001}) {
+    std::size_t usual = 0;
+    for (const double tolerance : {0.0, 1000.0, 1.0, 0.05, 0.001}) {
         SCOPED_TRACE(tolerance);
         Document part;
         hz::doc::PrimitiveFeature* pin = pinIn(part);
@@ -1198,7 +1198,12 @@ TEST(PartShape, AFeaturesCountIsHowFinelyItIsDrawn) {
         ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
         EXPECT_NEAR(volumeOf(*part.solid()), 2000.0 * kPi, 1e-6);
         EXPECT_TRUE(isClosed(*part.mesh()));
-        EXPECT_LE(farthestFromCylinder(*part.mesh(), "pin/side", 10.0), tolerance + 1e-5);
+        const std::size_t chords = chordsOf(*part.mesh(), rim);
+        if (tolerance == 0.0) usual = chords;
+        EXPECT_GE(chords, usual);
+        if (tolerance > 0.0) {
+            EXPECT_LE(farthestFromCylinder(*part.mesh(), "pin/side", 10.0), tolerance + 1e-5);
+        }
     }
 }
 
@@ -1225,7 +1230,7 @@ TEST(PartShape, EachFaceIsDrawnByItsOwnFeature) {
     ASSERT_GE(usual, 26u);
     ASSERT_GE(ofAway, 26u);
 
-    for (const int count : {8, 100}) {
+    for (const int count : {50, 100}) {
         SCOPED_TRACE(count);
         ASSERT_TRUE(pin->setParameter("segments", count));
         part.featureTree().markChanged();

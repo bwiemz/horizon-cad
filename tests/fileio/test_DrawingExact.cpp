@@ -645,9 +645,9 @@ TEST(DrawingExact, ANumberedLineWithNoOutlineThereIsSaid) {
               std::vector<std::string>{"view 1" + nowhere});
 }
 
-// The number tells which side of its face a line was on, if the face goes all round: it says so of
-// as many lines as there were, and the lines of an older one are taken to be 32. Where it says
-// nothing that can be, the length is on one of the two, for they are the same.
+// The number tells which side of its face a line was on: it says so of as many lines as there were,
+// and the lines of an older one are taken to be 32, the second of them the seam. Where there cannot
+// have been so many, the length is on one of the two, for they are the same.
 TEST(DrawingExact, ANumberedLinesNumberTellsItsSide) {
     const TempFolder folder("side");
     const std::string path = folder.file("cylinder.hzpart");
@@ -659,16 +659,15 @@ TEST(DrawingExact, ANumberedLinesNumberTellsItsSide) {
     const std::string left = outlineAt(front, -50.0);
     const std::string right = outlineAt(front, 50.0);
     const std::string side = "primitive_1/side";
-    for (const auto& [line, now] : std::vector<std::pair<std::string, std::string>>{
-             {"/line:3/of:157/at:0", right},
-             {"/line:60/of:157/at:0", left},
-             {"/line:150/of:157/at:0", right},
-             {"/seam:0", right},
-             {"/seam:16", left},
-             {"/seam:31", right},
-             {"/seam:40", ""},
-             {"/line:999/of:157/at:0", ""},
-             {"/line:78/of:157/at:999999999999", left}}) {
+    for (const auto& [line, now] :
+         std::vector<std::pair<std::string, std::string>>{{"/line:3/of:157/at:0", right},
+                                                          {"/line:60/of:157/at:0", left},
+                                                          {"/line:150/of:157/at:0", right},
+                                                          {"/seam:0", right},
+                                                          {"/seam:1", right},
+                                                          {"/seam:16", left},
+                                                          {"/seam:31", right},
+                                                          {"/seam:40", ""}}) {
         SCOPED_TRACE(line);
         DrawingDocumentSpec spec;
         spec.views = DrawingDocumentIO::viewsOf(plain);
@@ -680,6 +679,60 @@ TEST(DrawingExact, ANumberedLinesNumberTellsItsSide) {
         const std::string on = view.dimensions[0].edge.tag();
         EXPECT_TRUE(now.empty() ? on == left || on == right : on == now) << on;
     }
+    // Of a face cut into another count of facets: it was of another size, or had something cut out
+    // of it, and how long the line was is not known. Nor of what no sheet wrote.
+    for (const char* line :
+         {"/line:78/of:140/at:0", "/line:78/of:157/at:4", "/line:999/of:157/at:0",
+          "/line:78/of:157/at:999999999999", "/line:78", "/line:78/of:157"}) {
+        SCOPED_TRACE(line);
+        DrawingDocumentSpec spec;
+        spec.views = DrawingDocumentIO::viewsOf(plain);
+        specOf(spec.views, StandardView::Front).dimensions.push_back(lengthOn(side + line));
+        const Drawing drawing = loadSheet(folder, path, spec);
+        EXPECT_TRUE(viewOf(drawing, StandardView::Front).dimensions.empty());
+    }
+}
+
+// Something cut out of a round face makes some of the lines along it shorter than others: a length
+// on one of them is not carried over, for which of them it was on is not to be told, and the face's
+// outlines may be longer. A face that goes part of the way round, with nothing cut out of it, has
+// lines of one length.
+TEST(DrawingExact, ALengthOnAFaceWithSomethingCutOutOfItIsSaid) {
+    const TempFolder folder("cut");
+    const auto shaftCutBy = [&folder](const char* name, const Vec3& size, const Vec3& at) {
+        Document part;
+        auto shaft = PrimitiveFeature::makeCylinder(10.0, 40.0);
+        shaft->restoreFeatureID("shaft");
+        part.featureTree().addFeature(std::move(shaft));
+        auto cut = PrimitiveFeature::makeBox(size.x, size.y, size.z);
+        EXPECT_TRUE(cut->setVector("basePoint", at));
+        cut->setOperation(hz::doc::BodyOperation::Cut);
+        part.featureTree().addFeature(std::move(cut));
+        const std::string path = folder.file(std::string(name) + ".hzpart");
+        savePart(path, part);
+        return path;
+    };
+    const auto lengthsOf = [&folder](const std::string& path, StandardView kind,
+                                     const std::string& line) {
+        const Drawing plain = loadSheet(folder, path, standardSheet(1.0));
+        DrawingDocumentSpec spec;
+        spec.views = DrawingDocumentIO::viewsOf(plain);
+        specOf(spec.views, kind).dimensions.push_back(lengthOn(line));
+        const Drawing drawing = loadSheet(folder, path, spec);
+        std::vector<double> lengths;
+        for (const auto& d : viewOf(drawing, kind).dimensions) lengths.push_back(d.value);
+        return lengths;
+    };
+    // A keyway 20 long in the side of a shaft 40 long: this line was 10, at the end of it.
+    const std::string keyed = shaftCutBy("keyed", Vec3(20, 4, 20), Vec3(6, -2, 10));
+    EXPECT_EQ(lengthsOf(keyed, StandardView::Front, "shaft/side/line:45/of:94/at:0"),
+              std::vector<double>{});
+    // A quarter of it cut away from end to end: every line is as long as the shaft.
+    const std::string quartered = shaftCutBy("quartered", Vec3(20, 20, 40), Vec3(0, 2, 0));
+    const std::vector<double> whole =
+        lengthsOf(quartered, StandardView::Front, "shaft/side/line:17/of:55/at:0");
+    ASSERT_EQ(whole.size(), 1u);
+    EXPECT_NEAR(whole[0], 40.0, 1e-9);
 }
 
 // A section is the part cut by its plane: the cylinder cut across at half its height is a circle,

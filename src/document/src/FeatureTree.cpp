@@ -95,9 +95,7 @@ std::optional<std::pair<double, double>> reachOf(const std::vector<const topo::S
 
 DrawnFineness DrawnFineness::of(int segments, double chordTolerance) {
     if (chordTolerance > 0.0) return {0, chordTolerance};
-    // From what everything is drawn with to what a feature is made with.
-    constexpr int kUsual = 26;
-    if (segments >= kUsual && segments <= model::ChordResolution::kUsual) return {};
+    if (segments <= model::ChordResolution::kUsual) return {};
     return {segments, 0.0};
 }
 
@@ -105,6 +103,17 @@ std::unique_ptr<topo::Solid> Feature::body(const BuildContext& /*context*/,
                                            std::string* reason) const {
     return failWith(reason, "it makes no body");
 }
+
+namespace {
+
+/// Whether @p part has a body to work on; or why not, as "there is no body to <do>".
+bool hasBody(const BuiltPart& part, const char* toDo, std::string* reason) {
+    if (!part.empty()) return true;
+    failWith(reason, std::string("there is no body to ") + toDo);
+    return false;
+}
+
+}  // namespace
 
 bool Feature::applyTo(BuiltPart& /*part*/, const BuildContext& /*context*/,
                       std::string* reason) const {
@@ -705,6 +714,7 @@ bool DraftFeature::setVector(const std::string& name, const math::Vec3& value) {
 
 bool DraftFeature::applyTo(BuiltPart& part, const BuildContext& /*context*/,
                            std::string* reason) const {
+    if (!hasBody(part, "draft", reason)) return false;
     return part.draft(
         [this](const topo::Solid& body, const std::vector<topo::TopologyID>& /*faces*/) {
             return model::exact::draft(body, m_pullDir, m_neutralPoint, m_angle);
@@ -765,6 +775,7 @@ bool ShellFeature::setParameter(const std::string& name, double value) {
 
 bool ShellFeature::applyTo(BuiltPart& part, const BuildContext& /*context*/,
                            std::string* reason) const {
+    if (!hasBody(part, "shell", reason)) return false;
     return part.shell(
         m_removedFaceIds,
         [this](const topo::Solid& body, const std::vector<topo::TopologyID>& open) {
@@ -840,6 +851,7 @@ int FilletFeature::arcSegments() const {
 
 bool FilletFeature::applyTo(BuiltPart& part, const BuildContext& /*context*/,
                             std::string* reason) const {
+    if (!hasBody(part, "fillet", reason)) return false;
     return part.blend(
         *this, m_edgeIds,
         [this](const topo::Solid& body, const std::vector<topo::TopologyID>& edges) {
@@ -906,6 +918,7 @@ bool ChamferFeature::setParameter(const std::string& name, double value) {
 
 bool ChamferFeature::applyTo(BuiltPart& part, const BuildContext& /*context*/,
                              std::string* reason) const {
+    if (!hasBody(part, "chamfer", reason)) return false;
     return part.blend(
         *this, m_edgeIds,
         [this](const topo::Solid& body, const std::vector<topo::TopologyID>& edges) {
@@ -962,6 +975,10 @@ bool BooleanFeature::setParameter(const std::string& name, double value) {
 
 bool BooleanFeature::applyTo(BuiltPart& part, const BuildContext& /*context*/,
                              std::string* reason) const {
+    if (part.empty()) {
+        failWith(reason, "there are no bodies to combine");
+        return false;
+    }
     const model::BooleanSeries series;
     return part.combineBodies(m_type, reason);
 }
@@ -1776,6 +1793,7 @@ math::Mat4 PatternFeature::instanceTransform(int k) const {
 
 bool PatternFeature::applyTo(BuiltPart& part, const BuildContext& context,
                              std::string* reason) const {
+    if (!hasBody(part, "pattern", reason)) return false;
     // The Booleans of all its copies share one budget: 10,000 copies, each well within its own
     // limits, took hours.
     const model::BooleanSeries series;
@@ -1885,6 +1903,7 @@ std::optional<math::Mat4> MirrorFeature::mirrorIn(const std::vector<const topo::
 
 bool MirrorFeature::applyTo(BuiltPart& part, const BuildContext& context,
                             std::string* reason) const {
+    if (!hasBody(part, "mirror", reason)) return false;
     const model::BooleanSeries series;
     std::string why;
     const auto mirror = mirrorIn(context.bodies, &why);
