@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "ExactProfile.h"
+#include "ProfileCurves.h"
 #include "RingStack.h"
 #include "horizon/drafting/DraftArc.h"
 #include "horizon/drafting/DraftCircle.h"
@@ -365,8 +366,9 @@ std::unique_ptr<topo::Solid> extrudeLoop(const ProfileValidationResult& validati
     // Facet the profile.  Arcs and circles are followed along their curve;
     // a circle used to become four points and so a square prism.
     // -----------------------------------------------------------------------
-    const ringstack::SampledProfile sampled = ringstack::sampleProfile(
-        validation.orderedEdges, 1e-6, ringstack::ProfileResolution{segments, chordTolerance});
+    const ringstack::SampledProfile sampled =
+        ringstack::sampleProfile(validation.orderedEdges, validation.joinedWithin,
+                                 ringstack::ProfileResolution{segments, chordTolerance});
     const std::vector<Vec2>& verts2D = sampled.vertices;
     const size_t N = verts2D.size();
     if (N < 3) {
@@ -591,9 +593,10 @@ CapStarts mastersCapStarts(const exact::Loop& loop, bool up) {
 ///   is a plane whose frame's z is the outward normal. An arc's or a circle's is, along the
 ///   normal, a cylinder about the offset whose u runs the arc's own way (counter-clockwise about
 ///   the normal) from its own start, its v up the normal from the sketch, reversed where the loop
-///   runs the arc backwards (its material outside the circle); along any other direction, the
-///   arc swept by the offset (NurbsSurface::makeExtrusion), u its own way, v from 0 at the
-///   sketch to 1, reversed where the loop runs it backwards going up or forwards going down.
+///   runs the arc backwards (its material outside the circle); along any other direction, and an
+///   ellipse's or a B-spline's along any, the curve swept by the offset
+///   (NurbsSurface::makeExtrusion), u its own way, v from 0 at the sketch to 1, reversed where the
+///   loop runs it backwards going up or forwards going down.
 /// - The caps are planes in the sketch's own frame, so that their (u, v) are the sketch's (x, y):
 ///   at the sketch (reversed going up) and at the offset (reversed going down). Each runs its
 ///   loops against the side faces, a hole's as an inner loop.
@@ -757,10 +760,11 @@ private:
                       plane->invert(t0->point)};
             return out;
         }
-        const double u0 = c.forward ? 0.0 : c.sweep;
-        const double u1 = c.forward ? c.sweep : 0.0;
+        const auto run = c.curve(plane_, Vec3{}, true);
+        const double u0 = run.start;
+        const double u1 = run.end;
         double vTop = 1.0;
-        if (alongNormal_) {
+        if (alongNormal_ && c.isRound()) {
             // About the offset, pointed up the normal: u runs counter-clockwise about it.
             const Vec3 axis = along_ * (up_ ? 1.0 : -1.0);
             const geo::Frame own = c.ownFrame(plane_, Vec3{});
@@ -770,8 +774,7 @@ private:
                             !c.forward);
             vTop = up_ ? length_ : -length_;
         } else {
-            const auto arc = c.curve(plane_, Vec3{}, c.forward);  // its own way, 0 to sweep
-            const auto nurbs = arc.curve->toNurbs(0.0, c.sweep);
+            const auto nurbs = run.curve->toNurbs(std::min(u0, u1), std::max(u0, u1));
             out.face = face(shell, source, role,
                             std::make_shared<geo::NurbsSurface>(
                                 geo::NurbsSurface::makeExtrusion(*nurbs, offset_)),
@@ -922,7 +925,7 @@ ExactAndBridge buildExactAndBridge(const ProfileRegions& found, const draft::Ske
     resolution.segmentsPerTurn = segments;
     resolution.chordTolerance = chordTolerance;
     MastersSolid own;
-    if (found.isSingleLoop()) {
+    if (found.isSingleLoop() && !hasFreeCurve(found.regions.front().outer)) {
         // The faceted body is master's own prism, as its Stable path built and named it, named
         // as the bridge names the same places (Ruling 44); no copy is cut for its names, so no
         // description of master's prism is read (Ruling 45).

@@ -924,8 +924,10 @@ Spacing EdgeSampler::spacingOf(const geo::Surface& s, const Vec2& lo, const Vec2
     std::array<double, kSurfaceSamples> rowSteps{};
     columnSteps.fill(kInfinity);
     rowSteps.fill(kInfinity);
-    for (int i = 0; i < kSurfaceSamples; ++i) {
-        for (int j = 0; j < kSurfaceSamples; ++j) {
+    // A plane is the same all over.
+    const int samples = s.kind() == geo::SurfaceKind::Plane ? 1 : kSurfaceSamples;
+    for (int i = 0; i < samples; ++i) {
+        for (int j = 0; j < samples; ++j) {
             const auto d = s.derivatives(lo.x + (hi.x - lo.x) * i / (kSurfaceSamples - 1),
                                          lo.y + (hi.y - lo.y) * j / (kSurfaceSamples - 1));
             const double lu = d.du.length();

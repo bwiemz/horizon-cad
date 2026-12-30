@@ -2045,11 +2045,6 @@ Details are in the log:
         </translation>
     </message>
     <message>
-        <location filename="../src/ui/src/DrawingWorkbench.cpp" line="+7"/>
-        <source>Drawn from facets: %1</source>
-        <translation type="unfinished">ファセットから描画: %1</translation>
-    </message>
-    <message>
         <location line="+28"/>
         <source>New Drawing from Part or Assembly</source>
         <translation type="unfinished">部品またはアセンブリから新規図面</translation>
@@ -3686,6 +3681,46 @@ begin building your part.</source>
         <translation>新規図面(&amp;N)</translation>
     </message>
     <message>
+        <location filename="../src/ui/src/ModelPicks.cpp" line="+1"/>
+        <source>a circle of radius %1 around %2</source>
+        <translation type="unfinished">半径 %1 の円 (中心 %2)</translation>
+    </message>
+    <message>
+        <location filename="../src/ui/src/ModelPicks.cpp" line="+1"/>
+        <source>an arc of radius %1, %2 – %3</source>
+        <translation type="unfinished">半径 %1 の円弧、%2 – %3</translation>
+    </message>
+    <message>
+        <location filename="../src/ui/src/ModelPicks.cpp" line="+1"/>
+        <source>%1 edges of two faces, from %2</source>
+        <translation type="unfinished">2 つの面の間のエッジ %1 本 (%2 から)</translation>
+    </message>
+    <message>
+        <location filename="../src/ui/src/ModelPicks.cpp" line="+1"/>
+        <source>a curve, %1 – %2</source>
+        <translation type="unfinished">曲線、%1 – %2</translation>
+    </message>
+    <message>
+        <location filename="../src/ui/src/ModelPicks.cpp" line="+1"/>
+        <source>a cylinder of radius %1, at %2</source>
+        <translation type="unfinished">半径 %1 の円筒面 (%2)</translation>
+    </message>
+    <message>
+        <location filename="../src/ui/src/ModelPicks.cpp" line="+1"/>
+        <source>a sphere of radius %1, at %2</source>
+        <translation type="unfinished">半径 %1 の球面 (%2)</translation>
+    </message>
+    <message>
+        <location filename="../src/ui/src/ModelPicks.cpp" line="+1"/>
+        <source>a cone, at %1</source>
+        <translation type="unfinished">円錐面 (%1)</translation>
+    </message>
+    <message>
+        <location filename="../src/ui/src/ModelPicks.cpp" line="+1"/>
+        <source>a curved face, at %1</source>
+        <translation type="unfinished">曲面 (%1)</translation>
+    </message>
+    <message>
         <location filename="../src/ui/src/ModelPicks.cpp" line="+44"/>
         <source>a curve of %1 pieces, from %2</source>
         <translation type="unfinished">%1 個のセグメントからなる曲線 (%2 から)</translation>
@@ -5130,6 +5165,11 @@ begin building your part.</source>
         <translation type="unfinished">厳密形状がファセットと一致しません</translation>
     </message>
     <message>
+        <location line="+2"/>
+        <source>Imported in flat faces</source>
+        <translation type="unfinished">平らな面でインポート</translation>
+    </message>
+    <message>
         <location line="+581"/>
         <source>All Supported Files (*.hcad *.hzpart *.hzasm *.hzdwg *.dxf *.dwg);;Horizon CAD Drawings (*.hcad);;Horizon Parts (*.hzpart);;Horizon Assemblies (*.hzasm);;Horizon Drawing Sheets (*.hzdwg);;DXF Files (*.dxf);;DWG Files (*.dwg);;All Files (*)</source>
         <translation type="unfinished">サポートされているすべてのファイル (*.hcad *.hzpart *.hzasm *.hzdwg *.dxf *.dwg);;Horizon CAD 図面 (*.hcad);;Horizon 部品 (*.hzpart);;Horizon アセンブリ (*.hzasm);;Horizon 図面シート (*.hzdwg);;DXF ファイル (*.dxf);;DWG ファイル (*.dwg);;すべてのファイル (*)</translation>
@@ -5217,6 +5257,15 @@ begin building your part.</source>
         <source>Exact (integrated on its faces as they were imported; its volume and area to within %1):
 </source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>An imported body in the part could not be read exactly: it is measured as it is here, in flat faces.
+
+</source>
+        <translation type="unfinished">部品内のインポートしたボディを厳密に読み取れませんでした。ここにあるとおり、平らな面として測定します。
+
+</translation>
     </message>
     <message>
         <location line="-15"/>

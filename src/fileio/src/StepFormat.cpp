@@ -41,8 +41,10 @@
 #include "horizon/math/ModelTolerance.h"
 #include "horizon/math/Vec2.h"
 #include "horizon/math/Vec3.h"
+#include "horizon/modeling/BooleanOp.h"
 #include "horizon/modeling/ExactCheck.h"
 #include "horizon/modeling/Faceting.h"
+#include "horizon/modeling/FlatFaces.h"
 #include "horizon/modeling/MateGeometry.h"
 #include "horizon/modeling/Pattern.h"
 #include "horizon/modeling/SeamInsertion.h"
@@ -4773,6 +4775,12 @@ bool loopsDetermineRegion(const geo::Surface& s, double near) {
     return false;
 }
 
+/// What is said of a face whose loop bounds two regions, and not the one its file means.
+constexpr const char* kAgainstItsSense =
+    "its loops run against its same_sense: either the face is the surface outside its loop (it "
+    "holds a pole or wraps the surface), which this stage cannot represent, or the file's "
+    "same_sense is wrong";
+
 /// Gives @p face its sense, or says why it has none this stage represents.
 ///
 /// Where its loops determine its region (loopsDetermineRegion within @p near), or its outer loop
@@ -4821,9 +4829,7 @@ std::string faceSense(topo::Face& face, const math::ModelTolerance& tolerance, s
         face.reversed = loopsSayReversed;
         return {};
     }
-    return "its loops run against its same_sense: either the face is the surface outside its "
-           "loop (it holds a pole or wraps the surface), which this stage cannot represent, or "
-           "the file's same_sense is wrong";
+    return kAgainstItsSense;
 }
 
 /// Where @p s comes to a point (a pole, an apex) within @p near of @p at, whose place there is
@@ -5321,6 +5327,82 @@ ExactRead finishExact(topo::Solid& solid, const std::atomic<bool>* cancelled) {
     return read;
 }
 
+/// @p read built again by @p from with each of its shells turned round that has one of the faces
+/// @p names; null where it cannot be.
+std::unique_ptr<topo::Solid> turnedShells(SolidBuilder& from, const topo::Solid& read,
+                                          const std::vector<std::string>& names) {
+    std::vector<std::size_t> shells;
+    std::size_t at = 0;
+    for (const topo::Shell& shell : read.shells()) {
+        if (std::any_of(shell.faces.begin(), shell.faces.end(), [&names](const topo::Face* face) {
+                return std::find(names.begin(), names.end(), face->topoId.tag()) != names.end();
+            })) {
+            shells.push_back(at);
+        }
+        ++at;
+    }
+    if (shells.empty()) return nullptr;
+    std::string why;
+    try {
+        return from.turned(shells, why);
+    } catch (const std::exception&) {
+        return nullptr;
+    }
+}
+
+/// Why @p flat, the flat form of @p read, is not the part that its file means: a face whose loop
+/// bounds two regions (faceSense) was cut as the other one, and faces the other way. Empty where
+/// it is. A loop that uses a seam bounds one alone.
+std::string flatAgainstItsSense(const topo::Solid& flat, bool turned, const topo::Solid& read) {
+    const double near = topo::ToleranceGrowth(topo::exactExtent(read)).limit;
+    const std::size_t limit = 2 * read.edges().size() + 1;
+    std::unordered_map<std::string, const topo::Face*> asked;
+    for (const topo::Face& face : read.faces()) {
+        if (!face.alive || face.outerLoop == nullptr) continue;
+        const std::vector<topo::HalfEdge*> ring = ringOf(*face.outerLoop, limit);
+        const bool isSeamed = std::any_of(ring.begin(), ring.end(), [&](const topo::HalfEdge* h) {
+            return h->twin != nullptr && h->twin->face == &face;
+        });
+        if (isSeamed) continue;
+        if (!face.exactSurface) {
+            if (face.surface && !loopsDetermineRegion(*face.surface, near)) {
+                return std::string("which side of its loop it is on cannot be told") +
+                       whereIn(&face, nullptr);
+            }
+            continue;
+        }
+        if (!loopsDetermineRegion(*face.exactSurface, near)) {
+            asked.emplace(face.topoId.tag(), &face);
+        }
+    }
+    std::unordered_map<const topo::Face*, double> facing;  // by area, against it below 0
+    for (const topo::Face& facet : flat.faces()) {
+        if (asked.empty() || !facet.alive) continue;
+        const std::string& name = facet.topoId.tag();
+        const auto found = asked.find(name.substr(0, name.find("/facet:")));
+        if (found == asked.end()) continue;
+        const std::vector<topo::Vertex*> corners = topo::faceVertices(&facet);
+        Vec3 middle(0, 0, 0);
+        Vec3 area(0, 0, 0);
+        for (std::size_t k = 0; k < corners.size(); ++k) {
+            middle = middle + corners[k]->point;
+            area = area +
+                   (corners[k]->point - corners.front()->point)
+                       .cross(corners[(k + 1) % corners.size()]->point - corners.front()->point);
+        }
+        const geo::Surface& surface = *found->second->exactSurface;
+        const math::Vec2 at = surface.invert(middle / static_cast<double>(corners.size()));
+        facing[found->second] += surface.normal(at.x, at.y).dot(area);
+    }
+    for (const topo::Face& face : read.faces()) {
+        const auto found = asked.find(face.topoId.tag());
+        if (found == asked.end() || found->second != &face) continue;
+        const double way = facing[&face] * (face.reversed != turned ? -1.0 : 1.0);
+        if (!(way > 0.0)) return kAgainstItsSense + whereIn(&face, nullptr);
+    }
+    return {};
+}
+
 /// @p solid without its exact form, as master reads it: every exact field cleared, so nothing
 /// half-exact survives a solid kept though its exact form failed part way.
 void clearExact(topo::Solid& solid) {
@@ -5366,8 +5448,7 @@ struct BuiltSolids {
 };
 
 BuiltSolids buildSolids(const StepParser& parser, const std::vector<SolidGroup>& groups,
-                        bool reporting, const std::atomic<bool>* cancelled,
-                        const StepReadOptions& options) {
+                        const std::atomic<bool>* cancelled, const StepReadOptions& options) {
     BuiltSolids built;
     built.solids.resize(groups.size());
     // Each solid on its own: one that cannot be rebuilt is reported, and the
@@ -5406,10 +5487,10 @@ BuiltSolids buildSolids(const StepParser& parser, const std::vector<SolidGroup>&
             }
             return built;
         };
-        // Its exact form, or nothing (decision 1b): a solid whose faces or edges cannot be read
-        // exactly, or whose exact form does not hold together, is left out, with why. Nothing
-        // faceted comes in in its place. (STEP embedded in a native part file is kept as it was
-        // read before, without its exact form: old parts still open.)
+        // Its exact form, or none: a solid whose faces or edges cannot be read exactly, or whose
+        // exact form does not hold together, comes in without one, to be built in flat faces
+        // (model::exact::flatForm), and is said to; where that cannot be it is left out, with why.
+        // (STEP embedded in a native part file is kept whatever it is: old parts still open.)
         const std::string solidN = "solid " + std::to_string(index + 1);
         std::unique_ptr<topo::Solid> solid;
         std::string error;
@@ -5429,8 +5510,7 @@ BuiltSolids buildSolids(const StepParser& parser, const std::vector<SolidGroup>&
         // seam inserted, the rims it crosses split) and may fail after it has.
         const bool exactPassRan = solid != nullptr && notExact.empty();
         if (exactPassRan) {
-            // A throw making the exact form leaves the solid, as read, without one: left out of
-            // an import, kept as it was in a native file's embedded STEP.
+            // A throw making the exact form leaves the solid, as read, without one.
             try {
                 exact = finishExact(*solid, cancelled);
                 // A shell written inside out (every face facing into what it bounds, consistently,
@@ -5476,32 +5556,29 @@ BuiltSolids buildSolids(const StepParser& parser, const std::vector<SolidGroup>&
         }
         if (notExact.empty()) {
             notExact = exact.problem;
+            if (notExact.empty() && model::exact::enclosesNothing(*solid, exact.resolution)) {
+                notExact = model::exact::kEnclosesNothing;
+            }
             if (notExact.empty() && exact.largestEdgeTolerance > exact.resolution) {
                 built.exactTo.push_back(solidN + ": exact to " +
                                         threeFigures(exact.largestEdgeTolerance) +
                                         " mm, as the file gives its edges");
             }
         }
+        if (options.wasNotExact && notExact.empty()) notExact = "as it was saved";
         if (!notExact.empty()) {
-            if (!options.keepWhenNotExact) {
-                if (built.firstError.empty()) {
-                    built.firstError = "solid #" + std::to_string(group.msbs.front()) +
-                                       " could not be made exact: " + notExact;
-                }
-                built.failures.push_back(solidN + ": " + notExact);
-                continue;
-            }
-            // Kept as master read it: as the file has it, untouched by an exact pass that failed
-            // part way (Ruling 10). What the pass changed is not the file's, and may not even hold
-            // together (a seam inserted on one band and the next refused, a ring left merged by
-            // a split that threw): the solid is built again from the file, and the exact fields
-            // the builder reads with it cleared.
+            // As the file has it, untouched by an exact pass that failed part way (Ruling 10). What
+            // the pass changed is not the file's, and may not even hold together (a seam inserted
+            // on one band and the next refused, a ring left merged by a split that threw): the
+            // solid is built again from the file, and the exact fields the builder reads with it
+            // cleared.
+            std::optional<SolidBuilder> again;
             if (exactPassRan) {
                 std::string why;
                 try {
-                    SolidBuilder again(parser, static_cast<int>(index), cancelled, radians,
-                                       uncertainty / mm);
-                    solid = asTheFileHasIt(again, why);
+                    again.emplace(parser, static_cast<int>(index), cancelled, radians,
+                                  uncertainty / mm);
+                    solid = asTheFileHasIt(*again, why);
                 } catch (const std::exception& e) {
                     why = e.what();
                     solid = nullptr;
@@ -5519,8 +5596,56 @@ BuiltSolids buildSolids(const StepParser& parser, const std::vector<SolidGroup>&
                     continue;
                 }
             }
+            // An import comes in only where it can be made of flat faces, and those are the part
+            // its file means. An old part's body stays whatever it is.
+            std::size_t flatFaces = 0;
+            if (!options.keepWhenNotExact) {
+                const model::BooleanCancellation stop(cancelled);
+                model::exact::FlatForm flat = model::exact::flatForm(*solid, [](topo::Solid&) {});
+                if (!flat.insideOut.empty()) {
+                    // A shell written inside out is turned, as an exact one is above.
+                    SolidBuilder& from = again ? *again : builder;
+                    if (auto turned = turnedShells(from, *solid, flat.insideOut)) {
+                        if (mm != 1.0) {
+                            turned = model::Pattern::transformed(*turned, math::Mat4::scale(mm));
+                        }
+                        auto better = model::exact::flatForm(*turned, [](topo::Solid&) {});
+                        if (better.solid != nullptr) {
+                            solid = std::move(turned);
+                            flat = std::move(better);
+                        }
+                    }
+                }
+                if (cancelled != nullptr && cancelled->load(std::memory_order_relaxed)) {
+                    return built;
+                }
+                if (flat.outlined > 0) {
+                    flat.problem = "a round face of it cannot be cut where it is";
+                } else if (flat.solid != nullptr) {
+                    flat.problem = flatAgainstItsSense(*flat.solid, flat.turned, *solid);
+                    flatFaces = flat.solid->faceCount();
+                }
+                if (!flat.problem.empty()) {
+                    const std::string why = flat.problem == notExact
+                                                ? notExact
+                                                : notExact + "; nor in flat faces: " + flat.problem;
+                    if (built.firstError.empty()) {
+                        built.firstError = "solid #" + std::to_string(group.msbs.front()) +
+                                           " could not be made exact: " + why;
+                    }
+                    built.failures.push_back(solidN + ": " + why);
+                    continue;
+                }
+            }
             clearExact(*solid);
-            built.keptAsItWas.push_back(solidN + ": not exact (" + notExact + "); kept as it was");
+            if (options.keepWhenNotExact) {
+                built.keptAsItWas.push_back(solidN + ": not exact (" + notExact +
+                                            "); kept as it was");
+            } else {
+                built.approximated.push_back(
+                    solidN + ": in " + std::to_string(flatFaces) +
+                    " flat faces, since it could not be made exact: " + notExact);
+            }
         }
         if (chosen) {
             ++built.conversions["read in " + unit +
@@ -5530,23 +5655,6 @@ BuiltSolids buildSolids(const StepParser& parser, const std::vector<SolidGroup>&
             factor << std::setprecision(10) << mm;
             ++built.conversions["drawn in " + unit + ", scaled by " + factor.str() +
                                 " into millimetres"];
-        }
-        // Its curved faces go in as facets (ImportedBodyFeature): say where
-        // that falls short. (A body read again from a native file was said
-        // so of when it was imported.)
-        if (reporting && !options.keepWhenNotExact) {
-            const auto faceted = model::facetCurved(*solid);
-            if (!faceted.solid) {
-                built.approximated.push_back(
-                    which + ": its curved faces could not be cut into facets (" + faceted.error +
-                    "), so its volume and Booleans follow its corners alone");
-            } else if (!faceted.outlined.empty()) {
-                const size_t n = faceted.outlined.size();
-                built.approximated.push_back(
-                    which + ": " + std::to_string(n) +
-                    (n == 1 ? " curved face is" : " curved faces are") +
-                    " not bounded by its surface's own edges, and is one facet, its outline");
-            }
         }
         built.solids[index] = std::move(solid);
     }
@@ -5926,7 +6034,7 @@ std::vector<std::unique_ptr<topo::Solid>> StepFormat::fromString(const std::stri
         g_lastError = "no MANIFOLD_SOLID_BREP found in file";
         return {};
     }
-    BuiltSolids built = buildSolids(parser, groups, report != nullptr, cancelled, options);
+    BuiltSolids built = buildSolids(parser, groups, cancelled, options);
     if (stoppedForTheUnit(built.unitUnknown)) return {};
     if (stopped()) {
         g_lastError = kCancelled;
@@ -5998,7 +6106,7 @@ StepAssembly StepFormat::assemblyFromString(const std::string& text, ImportRepor
         g_lastError = "no MANIFOLD_SOLID_BREP found in file";
         return assembly;
     }
-    BuiltSolids built = buildSolids(parser, groups, report != nullptr, cancelled, options);
+    BuiltSolids built = buildSolids(parser, groups, cancelled, options);
     if (stoppedForTheUnit(built.unitUnknown)) return {};
     if (cancelled != nullptr && cancelled->load(std::memory_order_relaxed)) {
         g_lastError = kCancelled;

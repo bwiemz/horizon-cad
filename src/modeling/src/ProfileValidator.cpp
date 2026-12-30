@@ -12,6 +12,9 @@
 #include <vector>
 
 #include "ProfileCurves.h"
+#include "ProfileOutline.h"
+#include "SketchSplines.h"
+#include "exactboolean/Places.h"
 #include "horizon/drafting/DraftArc.h"
 #include "horizon/drafting/DraftBlockRef.h"
 #include "horizon/drafting/DraftCircle.h"
@@ -24,6 +27,7 @@
 #include "horizon/drafting/DraftSpline.h"
 #include "horizon/drafting/DraftText.h"
 #include "horizon/math/BoundingBox.h"
+#include "horizon/math/ModelTolerance.h"
 #include "horizon/math/RTree.h"
 #include "horizon/math/Vec2.h"
 #include "horizon/math/Vec3.h"
@@ -48,6 +52,14 @@ static EndpointPair getEndpoints(const std::shared_ptr<draft::DraftEntity>& enti
     }
     if (auto* arc = dynamic_cast<draft::DraftArc*>(entity.get())) {
         return {arc->startPoint(), arc->endPoint(), true};
+    }
+    if (auto* ellipse = dynamic_cast<draft::DraftEllipse*>(entity.get())) {
+        if (ellipse->isWhole()) return {ellipse->startPoint(), ellipse->startPoint(), true};
+        return {ellipse->startPoint(), ellipse->endPoint(), true};
+    }
+    if (auto* spline = dynamic_cast<draft::DraftSpline*>(entity.get())) {
+        // Clamped (smoothCurves).
+        return {spline->controlPoints().front(), spline->controlPoints().back(), true};
     }
     // DraftCircle has no start/end — handled separately as a single-entity closed loop.
     return {{}, {}, false};
@@ -96,9 +108,60 @@ Curves asCurves(const std::vector<std::shared_ptr<draft::DraftEntity>>& entities
     return out;
 }
 
+Curves smoothCurves(const Curves& curves) {
+    Curves out;
+    for (size_t i = 0; i < curves.curves.size(); ++i) {
+        const auto& curve = curves.curves[i];
+        const std::string& source = curves.sources[i];
+        if (const auto* ellipse = dynamic_cast<const draft::DraftEllipse*>(curve.get())) {
+            const double wide = std::max(ellipse->semiMajor(), ellipse->semiMinor());
+            const double narrow = std::min(ellipse->semiMajor(), ellipse->semiMinor());
+            if (!(narrow > 1e-6 * wide)) {
+                throw exact::Refusal{"an ellipse of the profile at " +
+                                     describePoint(ellipse->center()) + " has no width"};
+            }
+        }
+        const auto* spline = dynamic_cast<const draft::DraftSpline*>(curve.get());
+        if (spline == nullptr) {
+            out.curves.push_back(curve);
+            out.sources.push_back(source);
+            continue;
+        }
+        for (const exact::SplinePart& part : exact::profilePartsOf(*spline, source)) {
+            std::vector<Vec2> points;
+            points.reserve(part.curve.controlPoints().size());
+            for (const math::Vec3& p : part.curve.controlPoints()) points.emplace_back(p.x, p.y);
+            std::shared_ptr<draft::DraftEntity> made;
+            if (part.curve.degree() == 1) {
+                made = std::make_shared<draft::DraftLine>(points.front(), points.back());
+            } else {
+                made = draft::DraftSpline::onKnots(points, part.curve.weights(),
+                                                   part.curve.degree(), part.curve.knots());
+            }
+            if (!made) {
+                throw exact::Refusal{"a spline of the profile at " + describePoint(points.front()) +
+                                     " is not a curve in one piece"};
+            }
+            out.curves.push_back(std::move(made));
+            out.sources.push_back(part.source);
+        }
+    }
+    return out;
+}
+
+bool isFreeCurve(const draft::DraftEntity& entity) {
+    return dynamic_cast<const draft::DraftEllipse*>(&entity) != nullptr ||
+           dynamic_cast<const draft::DraftSpline*>(&entity) != nullptr;
+}
+
+bool hasFreeCurve(const ProfileValidationResult& loop) {
+    return std::any_of(loop.orderedEdges.begin(), loop.orderedEdges.end(),
+                       [](const auto& curve) { return isFreeCurve(*curve); });
+}
+
 /// Why @p curve, one a profile is made of, is at no point: a number that places it (a line's
-/// ends, an arc's centre, radius and angles, a circle's centre and radius) is not finite, as a
-/// file may give one. Empty where it is placed.
+/// ends, an arc's centre, radius and angles, a circle's centre and radius, a spline's points) is
+/// not finite, as a file may give one. Empty where it is placed.
 static std::string unplaced(const draft::DraftEntity& curve) {
     const auto finite = [](const Vec2& p) { return std::isfinite(p.x) && std::isfinite(p.y); };
     if (const auto* line = dynamic_cast<const draft::DraftLine*>(&curve)) {
@@ -115,6 +178,20 @@ static std::string unplaced(const draft::DraftEntity& curve) {
     if (const auto* circle = dynamic_cast<const draft::DraftCircle*>(&curve)) {
         if (finite(circle->center()) && std::isfinite(circle->radius())) return {};
         return "a circle of the profile has a centre or radius that is not a finite number";
+    }
+    if (const auto* ellipse = dynamic_cast<const draft::DraftEllipse*>(&curve)) {
+        if (finite(ellipse->center()) && finite(ellipse->startPoint()) &&
+            finite(ellipse->endPoint()) && std::isfinite(ellipse->sweep()) &&
+            std::isfinite(ellipse->semiMajor()) && std::isfinite(ellipse->semiMinor())) {
+            return {};
+        }
+        return "an ellipse of the profile has a centre, radius or angle that is not a finite "
+               "number";
+    }
+    if (const auto* spline = dynamic_cast<const draft::DraftSpline*>(&curve)) {
+        const auto& points = spline->controlPoints();
+        if (std::all_of(points.begin(), points.end(), finite)) return {};
+        return "a spline of the profile has a point that is not a finite number";
     }
     return {};
 }
@@ -159,129 +236,35 @@ std::string describePoint(const Vec2& p) {
     return out.str();
 }
 
-/// The closed loop the ordered edges trace, from `start`, as a polygon: lines
-/// as themselves, arcs sampled finely enough to find a crossing.
-static std::vector<Vec2> loopPolygon(const std::vector<std::shared_ptr<draft::DraftEntity>>& edges,
-                                     Vec2 start, double tolerance) {
-    std::vector<Vec2> points;
-    Vec2 at = start;
-    for (const auto& edge : edges) {
-        const EndpointPair ep = getEndpoints(edge);
-        const bool forward = pointsMatch(at, ep.start, tolerance);
-        points.push_back(at);
-        if (const auto* arc = dynamic_cast<const draft::DraftArc*>(edge.get())) {
-            constexpr int kSteps = 32;
-            const double sweep = arc->sweepAngle();
-            for (int k = 1; k < kSteps; ++k) {
-                const double t = static_cast<double>(forward ? k : kSteps - k) / kSteps;
-                const double angle = arc->startAngle() + sweep * t;
-                points.emplace_back(arc->center().x + arc->radius() * std::cos(angle),
-                                    arc->center().y + arc->radius() * std::sin(angle));
-            }
-        }
-        at = forward ? ep.end : ep.start;
-    }
-    return points;
-}
-
-/// Where segments ab and cd meet (touching counts), if they do.
-static std::optional<Vec2> segmentsMeet(const Vec2& a, const Vec2& b, const Vec2& c, const Vec2& d,
-                                        double tolerance) {
-    const auto cross = [](const Vec2& u, const Vec2& v) { return u.x * v.y - u.y * v.x; };
-    const Vec2 r = b - a;
-    const Vec2 q = d - c;
-    const double denom = cross(r, q);
-    const double scale = std::max({r.length(), q.length(), 1e-300});
-    if (std::abs(denom) > tolerance * scale) {
-        const double t = cross(c - a, q) / denom;
-        const double u = cross(c - a, r) / denom;
-        const double slackT = tolerance / std::max(r.length(), 1e-300);
-        const double slackU = tolerance / std::max(q.length(), 1e-300);
-        if (t >= -slackT && t <= 1 + slackT && u >= -slackU && u <= 1 + slackU) {
-            return a + r * std::clamp(t, 0.0, 1.0);
-        }
-        return std::nullopt;
-    }
-    // Parallel: they meet only if collinear and overlapping.
-    if (std::abs(cross(c - a, r)) > tolerance * std::max(r.length(), 1e-300)) return std::nullopt;
-    const double len2 = r.x * r.x + r.y * r.y;
-    if (len2 <= 0.0) return std::nullopt;
-    const auto along = [&](const Vec2& p) { return ((p - a).x * r.x + (p - a).y * r.y) / len2; };
-    const double lo = std::max(0.0, std::min(along(c), along(d)));
-    const double hi = std::min(1.0, std::max(along(c), along(d)));
-    if (lo > hi + tolerance / std::sqrt(len2)) return std::nullopt;
-    return a + r * lo;
-}
-
-/// The box of segment ab, grown by twice @p tolerance: two segments that
-/// segmentsMeet finds meeting meet at a point within the tolerance of both,
-/// so their boxes so grown overlap.
-static math::BoundingBox segmentReach(const Vec2& a, const Vec2& b, double tolerance) {
-    const double grow = 2.0 * tolerance;
-    return math::BoundingBox(math::Vec3(std::min(a.x, b.x) - grow, std::min(a.y, b.y) - grow, 0.0),
-                             math::Vec3(std::max(a.x, b.x) + grow, std::max(a.y, b.y) + grow, 0.0));
-}
-
-/// The segments of a closed loop (i from loop[i] to the point after it), by
-/// where they are: a loop is checked against a loop, or itself, in time
-/// near its length, where every pair was tried, and a profile of 20,000
-/// points took seconds to validate.
-static math::RTree<size_t> segmentIndex(const std::vector<Vec2>& loop, double tolerance) {
-    std::vector<std::pair<size_t, math::BoundingBox>> segments;
-    segments.reserve(loop.size());
-    for (size_t i = 0; i < loop.size(); ++i) {
-        segments.emplace_back(i, segmentReach(loop[i], loop[(i + 1) % loop.size()], tolerance));
-    }
-    // Packed at once: inserted one by one, a profile of 50,000 points took most of the time
-    // its extrusion took (RTree::load).
-    math::RTree<size_t> index;
-    index.load(std::move(segments));
-    return index;
-}
-
-/// Where the loop crosses or touches itself, if it does: a figure-eight, or a
-/// boundary folded back onto itself, bounds no single region to extrude. The
-/// first pair (i, j) in order that meets, as the pairs were tried.
-static std::optional<Vec2> selfCrossing(const std::vector<Vec2>& loop, double tolerance) {
-    const size_t n = loop.size();
-    if (n < 4) return std::nullopt;
-    const math::RTree<size_t> index = segmentIndex(loop, tolerance);
-    for (size_t i = 0; i < n; ++i) {
-        const Vec2& a = loop[i];
-        const Vec2& b = loop[(i + 1) % n];
-        std::vector<size_t> near = index.query(segmentReach(a, b, tolerance));
-        std::sort(near.begin(), near.end());
-        for (const size_t j : near) {
-            if (j < i + 2) continue;
-            if (i == 0 && j == n - 1) continue;  // the closing segment meets the first
-            const Vec2& c = loop[j];
-            const Vec2& d = loop[(j + 1) % n];
-            if (auto where = segmentsMeet(a, b, c, d, tolerance)) return where;
-        }
-    }
-    return std::nullopt;
-}
-
 // ---------------------------------------------------------------------------
-// ProfileValidator::validate
+// Joining a profile's curves within one tolerance
 // ---------------------------------------------------------------------------
 
-ProfileValidationResult ProfileValidator::validate(
-    const std::vector<std::shared_ptr<draft::DraftEntity>>& input, double tolerance) {
+namespace {
+
+/// @p input as one loop, joined within @p tolerance; @p isOpen where it is none for want of that.
+ProfileValidationResult loopWithin(const std::vector<std::shared_ptr<draft::DraftEntity>>& input,
+                                   double tolerance, bool& isOpen) {
     ProfileValidationResult result;
+    result.joinedWithin = tolerance;
     // A dimension or a note is drawn into the sketch being edited, so a
     // profile swept or lofted from it carries them; they are not its shape.
-    const Curves curves = asCurves(shapeOf(input));
-    const std::vector<std::shared_ptr<draft::DraftEntity>>& entities = curves.curves;
-
-    if (entities.empty()) {
+    Curves curves = asCurves(shapeOf(input));
+    if (curves.curves.empty()) {
         result.errorMessage = "the profile is empty";
         return result;
     }
-    if (std::string why = unplaced(entities); !why.empty()) {
+    if (std::string why = unplaced(curves.curves); !why.empty()) {
         result.errorMessage = std::move(why);
         return result;
     }
+    try {
+        curves = smoothCurves(curves);
+    } catch (const exact::Refusal& refusal) {
+        result.errorMessage = refusal.why;
+        return result;
+    }
+    const std::vector<std::shared_ptr<draft::DraftEntity>>& entities = curves.curves;
 
     // Special case: single circle is always a closed loop.
     if (entities.size() == 1) {
@@ -307,8 +290,8 @@ ProfileValidationResult ProfileValidator::validate(
                       "a circle cannot be joined to other curves in a profile; use it on "
                       "its own")
                 : std::string(kindOf(*entity)) +
-                      " cannot be used in a profile yet; profiles are made of lines, arcs, "
-                      "rectangles, polylines, or a single circle";
+                      " cannot be used in a profile; profiles are made of lines, arcs, "
+                      "rectangles, polylines, ellipses and splines, or a single circle";
         return result;
     }
 
@@ -349,6 +332,7 @@ ProfileValidationResult ProfileValidator::validate(
             }
         }
         if (!found) {
+            isOpen = true;
             result.errorMessage =
                 "the profile has a gap: nothing continues from " + describePoint(chainEnd);
             return result;
@@ -357,13 +341,13 @@ ProfileValidationResult ProfileValidator::validate(
 
     // Check closure: does chainEnd meet chainStart?
     if (!pointsMatch(chainEnd, chainStart, tolerance)) {
+        isOpen = true;
         result.errorMessage = "the profile is open: its ends at " + describePoint(chainStart) +
                               " and " + describePoint(chainEnd) + " do not meet";
         return result;
     }
 
-    if (const auto where =
-            selfCrossing(loopPolygon(result.orderedEdges, chainStart, tolerance), tolerance)) {
+    if (const auto where = ProfileOutline(result.orderedEdges, tolerance).meetsItself()) {
         result.errorMessage = "the profile crosses itself at " + describePoint(*where);
         return result;
     }
@@ -371,99 +355,36 @@ ProfileValidationResult ProfileValidator::validate(
     return result;
 }
 
-// ---------------------------------------------------------------------------
-// ProfileValidator::regions
-// ---------------------------------------------------------------------------
-
-namespace {
-
-/// A closed loop found among the curves, with its outline for nesting.
+/// A closed loop found among the curves.
 struct FoundLoop {
     ProfileValidationResult loop;
-    std::vector<Vec2> polygon;
-    double area = 0.0;  ///< unsigned
-    int depth = 0;      ///< how many other loops it lies inside
-    int parent = -1;    ///< the smallest loop it lies inside
+    ProfileOutline outline;
+    std::vector<size_t> around;  ///< the other loops that it lies inside
 };
 
-double polygonArea(const std::vector<Vec2>& poly) {
-    double twice = 0.0;
-    for (size_t i = 0; i < poly.size(); ++i) {
-        const Vec2& a = poly[i];
-        const Vec2& b = poly[(i + 1) % poly.size()];
-        twice += a.x * b.y - b.x * a.y;
-    }
-    return std::abs(twice) / 2.0;
-}
-
-/// Even-odd point in polygon.
-bool inside(const Vec2& p, const std::vector<Vec2>& poly) {
-    bool in = false;
-    for (size_t i = 0, j = poly.size() - 1; i < poly.size(); j = i++) {
-        const Vec2& a = poly[i];
-        const Vec2& b = poly[j];
-        if ((a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x) {
-            in = !in;
-        }
-    }
-    return in;
-}
-
-/// A circle as a polygon, fine enough to nest and cross-check against.
-std::vector<Vec2> circlePolygon(const draft::DraftCircle& circle) {
-    constexpr int kSteps = 64;
-    std::vector<Vec2> points;
-    points.reserve(kSteps);
-    for (int k = 0; k < kSteps; ++k) {
-        const double a = 2.0 * 3.14159265358979323846 * static_cast<double>(k) / kSteps;
-        points.emplace_back(circle.center().x + circle.radius() * std::cos(a),
-                            circle.center().y + circle.radius() * std::sin(a));
-    }
-    return points;
-}
-
-/// The box of a loop's points.
-math::BoundingBox loopBox(const std::vector<Vec2>& loop) {
-    math::BoundingBox box;
-    for (const Vec2& p : loop) box.expand(math::Vec3(p.x, p.y, 0.0));
-    return box;
-}
-
-/// Where two loops' outlines meet, if they do: the first pair (i, j) in
-/// order that meets.
-std::optional<Vec2> loopsMeet(const std::vector<Vec2>& a, const std::vector<Vec2>& b,
-                              double tolerance) {
-    const math::RTree<size_t> index = segmentIndex(b, tolerance);
-    for (size_t i = 0; i < a.size(); ++i) {
-        const Vec2& p = a[i];
-        const Vec2& q = a[(i + 1) % a.size()];
-        std::vector<size_t> near = index.query(segmentReach(p, q, tolerance));
-        std::sort(near.begin(), near.end());
-        for (const size_t j : near) {
-            if (auto where = segmentsMeet(p, q, b[j], b[(j + 1) % b.size()], tolerance)) {
-                return where;
-            }
-        }
-    }
-    return std::nullopt;
-}
-
-}  // namespace
-
-ProfileRegions ProfileValidator::regions(
-    const std::vector<std::shared_ptr<draft::DraftEntity>>& input, double tolerance) {
+/// The regions of @p input, joined within @p tolerance; @p isOpen where there are none for want of
+/// that.
+ProfileRegions regionsWithin(const std::vector<std::shared_ptr<draft::DraftEntity>>& input,
+                             double tolerance, bool& isOpen) {
     ProfileRegions result;
+    result.joinedWithin = tolerance;
     const std::vector<std::shared_ptr<draft::DraftEntity>> shape = shapeOf(input);
     if (shape.empty()) {
         result.errorMessage = "the profile is empty";
         return result;
     }
-    const Curves curves = asCurves(shape);
-    const auto& all = curves.curves;
-    if (std::string why = unplaced(all); !why.empty()) {
+    Curves curves = asCurves(shape);
+    if (std::string why = unplaced(curves.curves); !why.empty()) {
         result.errorMessage = std::move(why);
         return result;
     }
+    try {
+        curves = smoothCurves(curves);
+    } catch (const exact::Refusal& refusal) {
+        result.errorMessage = refusal.why;
+        return result;
+    }
+    const auto& all = curves.curves;
 
     std::vector<FoundLoop> loops;
     std::vector<bool> used(all.size(), false);
@@ -486,25 +407,25 @@ ProfileRegions ProfileValidator::regions(
         const auto* circle = dynamic_cast<const draft::DraftCircle*>(all[i].get());
         if (circle != nullptr) {
             used[i] = true;
-            FoundLoop found;
-            found.loop.isClosed = true;
-            found.loop.orderedEdges = {all[i]};
-            found.loop.edgeSources = {curves.sources[i]};
-            found.polygon = circlePolygon(*circle);
-            loops.push_back(std::move(found));
+            ProfileValidationResult loop;
+            loop.joinedWithin = tolerance;
+            loop.isClosed = true;
+            loop.orderedEdges = {all[i]};
+            loop.edgeSources = {curves.sources[i]};
+            loops.push_back({std::move(loop), ProfileOutline({all[i]}, tolerance), {}});
             continue;
         }
         if (!getEndpoints(all[i]).valid) {
-            result.errorMessage =
-                std::string(kindOf(*all[i])) +
-                " cannot be used in a profile yet; profiles are made of lines, arcs, "
-                "rectangles, polylines and circles";
+            result.errorMessage = std::string(kindOf(*all[i])) +
+                                  " cannot be used in a profile; profiles are made of lines, arcs, "
+                                  "rectangles, polylines, circles, ellipses and splines";
             return result;
         }
         // Chain from this curve until the chain closes on itself.
-        FoundLoop found;
-        found.loop.orderedEdges.push_back(all[i]);
-        found.loop.edgeSources.push_back(curves.sources[i]);
+        ProfileValidationResult loop;
+        loop.joinedWithin = tolerance;
+        loop.orderedEdges.push_back(all[i]);
+        loop.edgeSources.push_back(curves.sources[i]);
         used[i] = true;
         const EndpointPair first = getEndpoints(all[i]);
         const Vec2 chainStart = first.start;
@@ -530,14 +451,15 @@ ProfileRegions ProfileValidator::regions(
                 } else {
                     continue;
                 }
-                found.loop.orderedEdges.push_back(all[k]);
-                found.loop.edgeSources.push_back(curves.sources[k]);
+                loop.orderedEdges.push_back(all[k]);
+                loop.edgeSources.push_back(curves.sources[k]);
                 used[k] = true;
                 extended = true;
             }
             if (!extended) {
+                isOpen = true;
                 result.errorMessage =
-                    found.loop.orderedEdges.size() == 1 ||
+                    loop.orderedEdges.size() == 1 ||
                             std::none_of(used.begin(), used.end(), [](bool u) { return !u; })
                         ? "the profile is open: its ends at " + describePoint(chainStart) +
                               " and " + describePoint(chainEnd) + " do not meet"
@@ -546,31 +468,28 @@ ProfileRegions ProfileValidator::regions(
                 return result;
             }
         }
-        found.loop.isClosed = true;
-        found.polygon = loopPolygon(found.loop.orderedEdges, chainStart, tolerance);
-        if (const auto where = selfCrossing(found.polygon, tolerance)) {
+        loop.isClosed = true;
+        ProfileOutline outline(loop.orderedEdges, tolerance);
+        if (const auto where = outline.meetsItself()) {
             result.errorMessage = "the profile crosses itself at " + describePoint(*where);
             return result;
         }
-        loops.push_back(std::move(found));
+        loops.push_back({std::move(loop), std::move(outline), {}});
     }
 
     // Loops may nest, but not cross or touch: that bounds no region cleanly.
     // Loops whose boxes are apart cannot meet, nor one lie inside the other:
     // a plate of a thousand holes is not checked hole against every hole.
-    std::vector<math::BoundingBox> boxes;
-    boxes.reserve(loops.size());
-    for (const auto& loop : loops) boxes.push_back(loopBox(loop.polygon));
-    const auto apart = [&boxes, tolerance](size_t i, size_t j) {
-        const double grow = 2.0 * tolerance;
-        const math::Vec3 g(grow, grow, 0.0);
-        return !math::BoundingBox(boxes[i].min() - g, boxes[i].max() + g).intersects(boxes[j]);
+    const auto apart = [&loops, tolerance](size_t i, size_t j) {
+        const math::BoundingBox& box = loops[i].outline.box();
+        const math::Vec3 grow(2.0 * tolerance, 2.0 * tolerance, 0.0);
+        return !math::BoundingBox(box.min() - grow, box.max() + grow)
+                    .intersects(loops[j].outline.box());
     };
     for (size_t i = 0; i < loops.size(); ++i) {
-        loops[i].area = polygonArea(loops[i].polygon);
         for (size_t j = i + 1; j < loops.size(); ++j) {
             if (apart(i, j)) continue;
-            if (const auto where = loopsMeet(loops[i].polygon, loops[j].polygon, tolerance)) {
+            if (const auto where = loops[i].outline.meets(loops[j].outline)) {
                 result.errorMessage = "two loops of the profile meet at " + describePoint(*where) +
                                       "; loops must be apart, or one wholly inside another";
                 return result;
@@ -579,30 +498,66 @@ ProfileRegions ProfileValidator::regions(
     }
     for (size_t i = 0; i < loops.size(); ++i) {
         for (size_t j = 0; j < loops.size(); ++j) {
-            if (i == j || apart(i, j) || !inside(loops[i].polygon.front(), loops[j].polygon)) {
-                continue;
-            }
-            ++loops[i].depth;
-            if (loops[i].parent < 0 ||
-                loops[j].area < loops[static_cast<size_t>(loops[i].parent)].area) {
-                loops[i].parent = static_cast<int>(j);
-            }
+            if (i == j || apart(i, j)) continue;
+            if (loops[j].outline.holds(loops[i].outline.start())) loops[i].around.push_back(j);
         }
     }
 
     // Even depth: a region's outer loop. Odd: a hole in the loop around it.
     std::vector<int> regionOf(loops.size(), -1);
     for (size_t i = 0; i < loops.size(); ++i) {
-        if (loops[i].depth % 2 != 0) continue;
+        if (loops[i].around.size() % 2 != 0) continue;
         regionOf[i] = static_cast<int>(result.regions.size());
         result.regions.push_back({loops[i].loop, {}});
     }
     for (size_t i = 0; i < loops.size(); ++i) {
-        if (loops[i].depth % 2 == 0) continue;
-        const int region = regionOf[static_cast<size_t>(loops[i].parent)];
+        const std::vector<size_t>& around = loops[i].around;
+        if (around.size() % 2 == 0) continue;
+        // The innermost of those around it: the one that the most others are around.
+        const size_t parent = *std::max_element(
+            around.begin(), around.end(),
+            [&](size_t a, size_t b) { return loops[a].around.size() < loops[b].around.size(); });
+        const int region = regionOf[parent];
         result.regions[static_cast<size_t>(region)].holes.push_back(loops[i].loop);
     }
     return result;
+}
+
+/// The least that a model as large as @p input tells apart, from its curves' boxes.
+double resolutionOf(const std::vector<std::shared_ptr<draft::DraftEntity>>& input) {
+    math::BoundingBox box;
+    for (const auto& entity : shapeOf(input)) box.expand(entity->boundingBox());
+    if (!box.isValid()) return 0.0;
+    const double size = box.min().distanceTo(box.max());
+    return std::isfinite(size) ? math::ModelTolerance::forExtent(size).linear : 0.0;
+}
+
+}  // namespace
+
+// ---------------------------------------------------------------------------
+// ProfileValidator
+// ---------------------------------------------------------------------------
+
+ProfileValidationResult ProfileValidator::validate(
+    const std::vector<std::shared_ptr<draft::DraftEntity>>& entities, double tolerance) {
+    bool isOpen = false;
+    ProfileValidationResult result = loopWithin(entities, tolerance, isOpen);
+    if (!isOpen) return result;
+    const double wider = resolutionOf(entities);
+    if (!(wider > tolerance)) return result;
+    ProfileValidationResult joined = loopWithin(entities, wider, isOpen);
+    return joined.isClosed ? joined : result;
+}
+
+ProfileRegions ProfileValidator::regions(
+    const std::vector<std::shared_ptr<draft::DraftEntity>>& entities, double tolerance) {
+    bool isOpen = false;
+    ProfileRegions result = regionsWithin(entities, tolerance, isOpen);
+    if (!isOpen) return result;
+    const double wider = resolutionOf(entities);
+    if (!(wider > tolerance)) return result;
+    ProfileRegions joined = regionsWithin(entities, wider, isOpen);
+    return joined.ok() ? joined : result;
 }
 
 }  // namespace hz::model

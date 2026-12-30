@@ -16,8 +16,8 @@ namespace {
 
 PlotScene scene() {
     PlotScene s;
-    s.strokes.push_back({{Vec2(0, 0), Vec2(10, 0)}, false, 0xFFFFFFFF, 1.0, 1});
-    s.strokes.push_back({{Vec2(0, 5), Vec2(10, 5), Vec2(10, 8)}, true, 0xFF3366CC, 0.5, 2});
+    s.strokes.push_back({{Vec2(0, 0), Vec2(10, 0)}, false, 0xFFFFFFFF, 1.0, 1, {}});
+    s.strokes.push_back({{Vec2(0, 5), Vec2(10, 5), Vec2(10, 8)}, true, 0xFF3366CC, 0.5, 2, {}});
     s.texts.push_back(
         {Vec2(5, 2.5), "A & <B>", 2.5, 0.0, hz::draft::TextAlignment::Center, 0xFF000000});
     s.bounds.expand(hz::math::Vec3(0, 0, 0));
@@ -50,6 +50,33 @@ TEST(SvgExportTest, APlotIsAPageOfStrokesAndText) {
               std::string::npos);
     EXPECT_NE(svg.find(">A &amp; &lt;B&gt;</text>"), std::string::npos) << "escaped";
     EXPECT_NE(svg.find("text-anchor=\"middle\""), std::string::npos);
+}
+
+// A stroke that is a curve is written as one, not as a polyline of its points.
+TEST(SvgExportTest, ACurveIsWrittenAsACurve) {
+    PlotScene s = scene();
+    s.strokes.push_back({{Vec2(0, 0), Vec2(5, 3), Vec2(10, 0)},
+                         false,
+                         0xFF000000,
+                         1.0,
+                         1,
+                         {Vec2(0, 0), Vec2(0, 4), Vec2(10, 4), Vec2(10, 0)}});
+    s.strokes.push_back({{Vec2(0, 0), Vec2(5, 3), Vec2(10, 0)},
+                         true,
+                         0xFF000000,
+                         1.0,
+                         1,
+                         {Vec2(0, 0), Vec2(0, 4), Vec2(10, 4), Vec2(0, 0)}});
+    hz::draft::PlotLayout layout;
+    layout.scale = 1.0;
+    const std::string svg = hz::io::SvgExport::toString(s, layout);
+    EXPECT_NE(svg.find("<path d=\"M143.5,109 C143.5,105 153.5,105 153.5,109\" stroke="),
+              std::string::npos)
+        << svg;
+    EXPECT_NE(svg.find("<path d=\"M143.5,109 C143.5,105 153.5,105 143.5,109 Z\" stroke="),
+              std::string::npos)
+        << svg;
+    EXPECT_EQ(count(svg, "<polyline "), 1) << "the line of scene()";
 }
 
 // Text from a DXF can hold what XML has no character for: \U+0001, a raw

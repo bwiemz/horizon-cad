@@ -15,6 +15,7 @@
 #include "horizon/modeling/BooleanOp.h"
 #include "horizon/modeling/ExactLoft.h"
 #include "horizon/modeling/FacePlane.h"
+#include "horizon/modeling/MateGeometry.h"
 #include "horizon/modeling/Measure.h"
 #include "horizon/modeling/Naming.h"
 #include "horizon/modeling/ReferenceGeometry.h"
@@ -28,14 +29,14 @@ namespace {
 using math::Vec3;
 
 const topo::Solid& solidOf(const CadContext& context) {
-    const topo::Solid* solid = context.document.solid();
+    const topo::Solid* solid = context.document.exactOrFacetedSolid();
     if (solid == nullptr) throw ArgError("the part has no solid yet");
     return *solid;
 }
 
 doc::BodyOperation operationOf(const CadContext& context, const json& in) {
     static const std::vector<std::string> names = {"new", "join", "cut", "intersect"};
-    const std::string fallback = context.document.solid() != nullptr ? "join" : "new";
+    const std::string fallback = context.document.exactOrFacetedSolid() != nullptr ? "join" : "new";
     return doc::bodyOperationFromName(choice(in, "operation", names, fallback))
         .value_or(doc::BodyOperation::NewBody);
 }
@@ -154,7 +155,10 @@ Target targetOf(const CadContext& context, const json& in, const char* key) {
         const topo::Face* face = model::findFace(solid, name);
         if (face == nullptr) throw ArgError("there is no face \"" + name + "\"; use list_faces");
         const auto plane = model::planeOf(*face, model::outwardSign(solid));
-        if (!plane) throw ArgError("face \"" + name + "\" is not flat");
+        if (!plane) {
+            throw ArgError("face \"" + name +
+                           "\" is not flat: list_faces gives a round one's radius and axis");
+        }
         target.kind = Target::Kind::Face;
         target.a = plane->origin;
         target.normal = plane->normal;
@@ -164,26 +168,25 @@ Target targetOf(const CadContext& context, const json& in, const char* key) {
         const std::string name = text(spec, "edge");
         // Its pieces (a Boolean splits a straight edge; a curve is chords):
         // straight when they all lie along one line.
-        std::vector<std::pair<Vec3, Vec3>> pieces;
+        std::vector<const topo::Edge*> pieces;
         for (const topo::Edge* edge : model::findEdges(solid, name)) {
             if (edge->topoId.tag().find("/seam:") != std::string::npos) continue;
             const topo::HalfEdge* he = edge->halfEdge;
             if (!he || !he->origin || !he->next || !he->next->origin) continue;
-            pieces.emplace_back(he->origin->point, he->next->origin->point);
+            pieces.push_back(edge);
         }
         if (pieces.empty()) throw ArgError("there is no edge \"" + name + "\"; use list_edges");
-        Vec3 lo = pieces.front().first;
-        Vec3 hi = pieces.front().second;
-        const Vec3 along = (hi - lo).normalized();
-        for (const auto& [a, b] : pieces) {
-            for (const Vec3& point : {a, b}) {
-                const Vec3 offset = point - pieces.front().first;
-                if ((offset - along * offset.dot(along)).length() > 1e-6) {
-                    throw ArgError("edge \"" + name + "\" is curved: measure its points");
-                }
-                const double t = offset.dot(along);
-                if (t < (lo - pieces.front().first).dot(along)) lo = point;
-                if (t > (hi - pieces.front().first).dot(along)) hi = point;
+        const auto line = model::MateGeometry::frameForEdges(pieces);
+        if (!line || line->kind != model::MateFrameKind::Line) {
+            throw ArgError("edge \"" + name + "\" is curved: measure its points");
+        }
+        Vec3 lo = pieces.front()->halfEdge->origin->point;
+        Vec3 hi = lo;
+        for (const topo::Edge* piece : pieces) {
+            for (const Vec3& point :
+                 {piece->halfEdge->origin->point, piece->halfEdge->next->origin->point}) {
+                if (point.dot(line->direction) < lo.dot(line->direction)) lo = point;
+                if (point.dot(line->direction) > hi.dot(line->direction)) hi = point;
             }
         }
         target.kind = Target::Kind::Edge;

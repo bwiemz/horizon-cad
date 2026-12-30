@@ -26,7 +26,9 @@ double outwardSign(const topo::Solid& solid);
 /// @p outward: through the middle of its outline, normal by Newell's
 /// method. Nullopt when it is not flat (its corners out of one plane, or a
 /// curved surface under them: a facet of a cylinder's side is flat, but its
-/// ideal is not), or has fewer than three corners.
+/// ideal is not), or has fewer than three corners. An exact face
+/// (topo::Face::exactSurface) is on its surface's own plane, and faces out by
+/// itself, whatever @p outward is.
 std::optional<FacePlane> planeOf(const topo::Face& face, double outward);
 
 /// A face's name as what refers to it keeps it: without the `/piece:<n>` a

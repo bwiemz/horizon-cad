@@ -2,11 +2,65 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace hz::draft {
 
 DraftSpline::DraftSpline(const std::vector<math::Vec2>& controlPoints, bool closed)
     : m_controlPoints(controlPoints), m_weights(controlPoints.size(), 1.0), m_closed(closed) {}
+
+std::shared_ptr<DraftSpline> DraftSpline::onKnots(const std::vector<math::Vec2>& controlPoints,
+                                                  const std::vector<double>& weights, int degree,
+                                                  const std::vector<double>& knots) {
+    const size_t count = controlPoints.size();
+    if (degree < 1 || degree > kMaxDegree || count < static_cast<size_t>(degree) + 1)
+        return nullptr;
+    const size_t order = static_cast<size_t>(degree) + 1;
+    if (knots.size() != count + order) return nullptr;
+    if (!weights.empty() && weights.size() != count) return nullptr;
+    const auto isFinite = [](double value) { return std::isfinite(value); };
+    if (!std::all_of(knots.begin(), knots.end(), isFinite) ||
+        !std::all_of(weights.begin(), weights.end(),
+                     [&](double w) { return isFinite(w) && w > 0.0; }) ||
+        !std::all_of(controlPoints.begin(), controlPoints.end(),
+                     [&](const math::Vec2& p) { return isFinite(p.x) && isFinite(p.y); }) ||
+        !std::is_sorted(knots.begin(), knots.end()) || !(knots[order - 1] < knots[count])) {
+        return nullptr;
+    }
+    // A knot between the ends more times than the degree takes the curve apart there.
+    for (size_t i = order; i + static_cast<size_t>(degree) < count; ++i) {
+        const bool isInside = knots[i] > knots[order - 1] && knots[i] < knots[count];
+        if (isInside && knots[i + static_cast<size_t>(degree)] == knots[i]) return nullptr;
+    }
+    auto made = std::make_shared<DraftSpline>(controlPoints);
+    if (!weights.empty()) made->setWeights(weights);
+    made->m_degree = degree;
+    made->m_knots = knots;
+    return made;
+}
+
+std::unique_ptr<geo::NurbsCurve> DraftSpline::curve() const {
+    const size_t given = m_controlPoints.size();
+    if (!hasKnots() && given < (m_closed ? 3U : 4U)) return nullptr;
+    // A closed one goes on over its first three points.
+    const size_t count = given + (m_closed ? 3 : 0);
+    std::vector<math::Vec3> points;
+    std::vector<double> weights;
+    points.reserve(count);
+    weights.reserve(count);
+    for (size_t i = 0; i < count; ++i) {
+        const math::Vec2& p = m_controlPoints[i % given];
+        points.emplace_back(p.x, p.y, 0.0);
+        weights.push_back(i % given < m_weights.size() ? m_weights[i % given] : 1.0);
+    }
+    std::vector<double> knots = m_knots;
+    if (!hasKnots()) {
+        knots.reserve(count + 4);
+        for (size_t i = 0; i < count + 4; ++i) knots.push_back(static_cast<double>(i));
+    }
+    return std::make_unique<geo::NurbsCurve>(std::move(points), std::move(weights),
+                                             std::move(knots), m_degree);
+}
 
 void DraftSpline::syncWeights() {
     if (m_weights.size() != m_controlPoints.size()) {
@@ -15,6 +69,10 @@ void DraftSpline::syncWeights() {
 }
 
 void DraftSpline::setControlPoints(const std::vector<math::Vec2>& points) {
+    if (points.size() != m_controlPoints.size()) {
+        m_knots.clear();
+        m_degree = 3;
+    }
     m_controlPoints = points;
     syncWeights();
 }
@@ -77,6 +135,21 @@ static math::Vec2 bsplinePtRational(const math::Vec2& p0, double w0, const math:
 }
 
 std::vector<math::Vec2> DraftSpline::evaluate(int segmentsPerSpan) const {
+    if (hasKnots()) {
+        const auto along = curve();
+        const int steps = std::max(segmentsPerSpan, 2);
+        std::vector<math::Vec2> places;
+        const auto take = [&](double t) {
+            const math::Vec3 p = along->evaluate(t);
+            places.emplace_back(p.x, p.y);
+        };
+        for (size_t i = static_cast<size_t>(m_degree); i < m_controlPoints.size(); ++i) {
+            const double from = m_knots[i], width = m_knots[i + 1] - from;
+            for (int k = 0; width > 0.0 && k < steps; ++k) take(from + width * k / steps);
+        }
+        take(m_knots[m_controlPoints.size()]);
+        return places;
+    }
     const size_t n = m_controlPoints.size();
     if (n == 0) return {};
     if (n == 1) return {m_controlPoints[0]};
@@ -209,6 +282,8 @@ void DraftSpline::translate(const math::Vec2& delta) {
 std::shared_ptr<DraftEntity> DraftSpline::clone() const {
     auto copy = std::make_shared<DraftSpline>(m_controlPoints, m_closed);
     copy->setWeights(m_weights);
+    copy->m_degree = m_degree;
+    copy->m_knots = m_knots;
     copyInto(*copy);
     return copy;
 }

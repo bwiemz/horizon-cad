@@ -2045,11 +2045,6 @@ Details are in the log:
         </translation>
     </message>
     <message>
-        <location filename="../src/ui/src/DrawingWorkbench.cpp" line="+7"/>
-        <source>Drawn from facets: %1</source>
-        <translation type="unfinished">패싯으로 그려짐: %1</translation>
-    </message>
-    <message>
         <location line="+28"/>
         <source>New Drawing from Part or Assembly</source>
         <translation type="unfinished">부품 또는 어셈블리에서 새 도면</translation>
@@ -3686,6 +3681,46 @@ begin building your part.</source>
         <translation>새 도면(&amp;N)</translation>
     </message>
     <message>
+        <location filename="../src/ui/src/ModelPicks.cpp" line="+1"/>
+        <source>a circle of radius %1 around %2</source>
+        <translation type="unfinished">반지름 %1, 중심 %2의 원</translation>
+    </message>
+    <message>
+        <location filename="../src/ui/src/ModelPicks.cpp" line="+1"/>
+        <source>an arc of radius %1, %2 – %3</source>
+        <translation type="unfinished">반지름 %1의 호, %2 – %3</translation>
+    </message>
+    <message>
+        <location filename="../src/ui/src/ModelPicks.cpp" line="+1"/>
+        <source>%1 edges of two faces, from %2</source>
+        <translation type="unfinished">두 면 사이의 모서리 %1개, %2에서 시작</translation>
+    </message>
+    <message>
+        <location filename="../src/ui/src/ModelPicks.cpp" line="+1"/>
+        <source>a curve, %1 – %2</source>
+        <translation type="unfinished">곡선, %1 – %2</translation>
+    </message>
+    <message>
+        <location filename="../src/ui/src/ModelPicks.cpp" line="+1"/>
+        <source>a cylinder of radius %1, at %2</source>
+        <translation type="unfinished">반지름 %1의 원통면, %2</translation>
+    </message>
+    <message>
+        <location filename="../src/ui/src/ModelPicks.cpp" line="+1"/>
+        <source>a sphere of radius %1, at %2</source>
+        <translation type="unfinished">반지름 %1의 구면, %2</translation>
+    </message>
+    <message>
+        <location filename="../src/ui/src/ModelPicks.cpp" line="+1"/>
+        <source>a cone, at %1</source>
+        <translation type="unfinished">원뿔면, %1</translation>
+    </message>
+    <message>
+        <location filename="../src/ui/src/ModelPicks.cpp" line="+1"/>
+        <source>a curved face, at %1</source>
+        <translation type="unfinished">곡면, %1</translation>
+    </message>
+    <message>
         <location filename="../src/ui/src/ModelPicks.cpp" line="+44"/>
         <source>a curve of %1 pieces, from %2</source>
         <translation type="unfinished">%2에서 시작하는 %1개 조각의 곡선</translation>
@@ -5130,6 +5165,11 @@ begin building your part.</source>
         <translation type="unfinished">정확한 형상이 패싯과 일치하지 않음</translation>
     </message>
     <message>
+        <location line="+2"/>
+        <source>Imported in flat faces</source>
+        <translation type="unfinished">평면으로 가져옴</translation>
+    </message>
+    <message>
         <location line="+581"/>
         <source>All Supported Files (*.hcad *.hzpart *.hzasm *.hzdwg *.dxf *.dwg);;Horizon CAD Drawings (*.hcad);;Horizon Parts (*.hzpart);;Horizon Assemblies (*.hzasm);;Horizon Drawing Sheets (*.hzdwg);;DXF Files (*.dxf);;DWG Files (*.dwg);;All Files (*)</source>
         <translation type="unfinished">지원되는 모든 파일 (*.hcad *.hzpart *.hzasm *.hzdwg *.dxf *.dwg);;Horizon CAD 도면 (*.hcad);;Horizon 부품 (*.hzpart);;Horizon 어셈블리 (*.hzasm);;Horizon 도면 시트 (*.hzdwg);;DXF 파일 (*.dxf);;DWG 파일 (*.dwg);;모든 파일 (*)</translation>
@@ -5217,6 +5257,15 @@ begin building your part.</source>
         <source>Exact (integrated on its faces as they were imported; its volume and area to within %1):
 </source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>An imported body in the part could not be read exactly: it is measured as it is here, in flat faces.
+
+</source>
+        <translation type="unfinished">부품의 가져온 바디 하나를 정확하게 읽을 수 없었습니다. 여기 있는 그대로 평면으로 측정합니다.
+
+</translation>
     </message>
     <message>
         <location line="-15"/>

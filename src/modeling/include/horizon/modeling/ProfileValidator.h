@@ -14,9 +14,12 @@ struct ProfileValidationResult {
     std::vector<std::shared_ptr<draft::DraftEntity>> orderedEdges;
     /// Where each ordered edge came from, for naming what it builds:
     /// "e<id>" for a sketch entity, "e<id>.<k>" for side k of a rectangle or
-    /// polyline. Entity ids are saved with the document, so these survive
-    /// reopening it, and an edit elsewhere in the sketch leaves them alone.
+    /// polyline and for part k of a spline with corners. Entity ids are saved with the document, so
+    /// these survive reopening it, and an edit elsewhere in the sketch leaves them alone.
     std::vector<std::string> edgeSources;
+    /// The widest gap its curves are joined over: the tolerance asked for, or what a model as large
+    /// as the profile tells apart, where some of its ends are further apart than that.
+    double joinedWithin = 1e-6;
     std::string errorMessage;
 };
 
@@ -30,6 +33,7 @@ struct ProfileRegion {
 /// The regions a sketch's curves bound, or why they bound none.
 struct ProfileRegions {
     std::vector<ProfileRegion> regions;
+    double joinedWithin = 1e-6;  ///< as for ProfileValidationResult
     std::string errorMessage;
 
     bool ok() const { return errorMessage.empty() && !regions.empty(); }
@@ -51,12 +55,22 @@ public:
     ///     with the Rectangle or Polyline tool is a profile like any other;
     ///     `orderedEdges` then holds those segments as DraftLines
     ///   - DraftCircle: always forms a closed loop by itself
+    ///   - DraftEllipse: its part, from startPoint() to endPoint(), or a whole
+    ///     one, which forms a closed loop by itself
+    ///   - DraftSpline: from its start to its end, in parts between its
+    ///     corners, so that each sweeps a smooth face; `orderedEdges` then
+    ///     holds each as a DraftSpline on knots of its own, clamped, or as a
+    ///     DraftLine where it goes straight. One that ends where it starts
+    ///     forms a closed loop by itself
     /// Text, dimensions, leaders and hatches are notes on the sketch, not its
     /// shape, and are passed over, as is construction geometry. Anything else
-    /// (an ellipse, a spline) is reported by name.
+    /// (a block reference) is reported by name.
     ///
     /// @param entities  The profile entities to validate.
-    /// @param tolerance Maximum gap between consecutive endpoints.
+    /// @param tolerance Maximum gap between consecutive endpoints. Where there is a wider one, but
+    ///                  none wider than a model of the profile's size tells apart (a ten-millionth
+    ///                  of it: math::ModelTolerance), it is closed too: what is drawn of a large
+    ///                  part's edges, or read from another program's file, ends no nearer.
     /// @return Validation result with ordered edges if closed.
     static ProfileValidationResult validate(
         const std::vector<std::shared_ptr<draft::DraftEntity>>& entities, double tolerance = 1e-6);

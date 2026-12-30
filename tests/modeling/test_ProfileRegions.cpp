@@ -4,21 +4,28 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstddef>
 #include <limits>
 #include <memory>
+#include <random>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "../PortableRandom.h"
 #include "horizon/drafting/BlockDefinition.h"
 #include "horizon/drafting/DraftArc.h"
 #include "horizon/drafting/DraftBlockRef.h"
 #include "horizon/drafting/DraftCircle.h"
+#include "horizon/drafting/DraftEllipse.h"
 #include "horizon/drafting/DraftLine.h"
 #include "horizon/drafting/DraftLinearDimension.h"
 #include "horizon/drafting/DraftPolyline.h"
 #include "horizon/drafting/DraftRectangle.h"
+#include "horizon/drafting/DraftSpline.h"
 #include "horizon/drafting/DraftText.h"
 #include "horizon/drafting/SketchPlane.h"
 #include "horizon/math/Constants.h"
@@ -219,5 +226,174 @@ TEST(ProfileRegionsTest, AProfileAtAPointThatIsNotANumberIsRefused) {
         EXPECT_EQ(hz::model::Extrude::exact(profile, SketchPlane(), Vec3(0, 0, 1), 2.0, "x", &why),
                   nullptr);
         EXPECT_NE(why.find("not a finite number"), std::string::npos) << why;
+    }
+}
+
+// ---- Told by the curves, not by a polygon along each
+
+namespace {
+
+/// A loop drawn round a circle, by its circle, by arcs, as an ellipse or as a spline.
+enum class Round { Circle, Arcs, Ellipse, Spline };
+
+/// The circle of @p radius about @p middle, whatever begins at the angle @p from.
+Profile roundOf(Round as, Vec2 middle, double radius, double from) {
+    const auto at = [&](double angle, double reach) {
+        return middle + Vec2(std::cos(from + angle), std::sin(from + angle)) * reach;
+    };
+    switch (as) {
+        case Round::Circle:
+            return {circle(middle.x, middle.y, radius)};
+        case Round::Arcs:
+            return {std::make_shared<hz::draft::DraftArc>(middle, radius, from, from + 2.0),
+                    std::make_shared<hz::draft::DraftArc>(middle, radius, from + 2.0, from)};
+        case Round::Ellipse:
+            return {std::make_shared<hz::draft::DraftEllipse>(middle, radius, radius, from)};
+        case Round::Spline:
+            break;
+    }
+    const double w = std::sqrt(0.5), out = radius / w;
+    std::vector<Vec2> points;
+    std::vector<double> weights;
+    for (int k = 0; k <= 8; ++k) {
+        points.push_back(at(k * kPi / 4, k % 2 == 0 ? radius : out));
+        weights.push_back(k % 2 == 0 ? 1.0 : w);
+    }
+    points.back() = points.front();
+    return {
+        hz::draft::DraftSpline::onKnots(points, weights, 2, {0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 4})};
+}
+
+Profile both(Profile one, const Profile& other) {
+    one.insert(one.end(), other.begin(), other.end());
+    return one;
+}
+
+constexpr std::array<Round, 4> kRounds = {Round::Circle, Round::Arcs, Round::Ellipse,
+                                          Round::Spline};
+
+}  // namespace
+
+// A hole over the edge of its plate by less than a chord of it would show was cut all the same,
+// into a face whose two loops cross. One as near to the edge, but inside it, is a hole.
+TEST(ProfileRegionsTest, AHoleOverTheEdgeByLittleIsFoundAndOneBesideItIsAHole) {
+    std::mt19937 rng(20261229);
+    hz::test::Uniform any(0.0, 2.0 * kPi), radii(1.0, 40.0);
+    for (const Round as : kRounds) {
+        for (const double over : {-1e-2, -1e-3, -1e-4, -1e-5, 1e-5, 1e-4, 1e-3, 1e-2}) {
+            for (int k = 0; k < 20; ++k) {
+                SCOPED_TRACE(testing::Message() << static_cast<int>(as) << ", over by " << over);
+                const double radius = radii(rng);
+                const Profile hole = roundOf(as, Vec2(50.0 - radius + over, 1.0), radius, any(rng));
+                const auto found = ProfileValidator::regions(both({rect(-50, -50, 50, 50)}, hole));
+                if (over > 0.0) {
+                    EXPECT_FALSE(found.ok());
+                    EXPECT_NE(found.errorMessage.find("two loops of the profile meet at (50, "),
+                              std::string::npos)
+                        << found.errorMessage;
+                    continue;
+                }
+                ASSERT_TRUE(found.ok()) << found.errorMessage;
+                ASSERT_EQ(found.regions.size(), 1u);
+                EXPECT_EQ(found.regions.front().holes.size(), 1u);
+            }
+        }
+    }
+}
+
+// Thinner than a chord of either stands off it, a ring is a ring.
+TEST(ProfileRegionsTest, AThinRingIsARing) {
+    std::mt19937 rng(20261229);
+    hz::test::Uniform any(0.0, 2.0 * kPi);
+    for (const Round outer : kRounds) {
+        for (const Round inner : kRounds) {
+            for (const double wall : {1e-1, 1e-3, 1e-5}) {
+                SCOPED_TRACE(testing::Message() << static_cast<int>(outer) << " round "
+                                                << static_cast<int>(inner) << ", " << wall);
+                const Profile hole = roundOf(inner, {3, 4}, 10.0 - wall, any(rng));
+                const Profile rim = roundOf(outer, {3, 4}, 10.0, any(rng));
+                for (const Profile& ring : {both(rim, hole), both(hole, rim)}) {
+                    const auto found = ProfileValidator::regions(ring);
+                    ASSERT_TRUE(found.ok()) << found.errorMessage;
+                    ASSERT_EQ(found.regions.size(), 1u);
+                    ASSERT_EQ(found.regions.front().holes.size(), 1u);
+                }
+            }
+        }
+    }
+}
+
+// Between an arc and a chord of it there is room for a hole. It was taken for a part of its own,
+// beside the plate.
+TEST(ProfileRegionsTest, AHoleBetweenAnArcAndItsChordIsAHole) {
+    for (const Round as : kRounds) {
+        SCOPED_TRACE(static_cast<int>(as));
+        const Profile rim = roundOf(as, {0, 0}, 100.0, 0.0);
+        for (int k = 0; k < 64; ++k) {
+            const double angle = (k + 0.5) * kPi / 32;
+            for (const double from : {99.95, 100.05}) {
+                const Profile disc =
+                    both(rim, {circle(from * std::cos(angle), from * std::sin(angle), 0.01)});
+                const auto found = ProfileValidator::regions(disc);
+                ASSERT_TRUE(found.ok()) << found.errorMessage;
+                ASSERT_EQ(found.regions.size(), from < 100.0 ? 1u : 2u);
+            }
+        }
+    }
+}
+
+TEST(ProfileRegionsTest, LoopsInLoopsOfEveryKindAreHolesAndIslands) {
+    Profile target;
+    for (std::size_t i = 0; i < 12; ++i) {
+        target = both(target, roundOf(kRounds.at(i % 4), {0, 0}, 5.0 + 3.0 * static_cast<double>(i),
+                                      static_cast<double>(i)));
+    }
+    // Twice, beside one another, in no order.
+    Profile more = target;
+    for (const auto& entity : target) {
+        auto moved = entity->clone();
+        moved->translate({100, 0});
+        more.push_back(std::move(moved));
+    }
+    std::shuffle(more.begin(), more.end(), std::mt19937(5));
+    const auto found = ProfileValidator::regions(more);
+    ASSERT_TRUE(found.ok()) << found.errorMessage;
+    ASSERT_EQ(found.regions.size(), 12u);
+    for (const auto& region : found.regions) {
+        ASSERT_EQ(region.holes.size(), 1u);
+        // The hole is the ring's own, not a wider one's.
+        const auto sizeOf = [](const hz::model::ProfileValidationResult& loop) {
+            hz::math::BoundingBox box;
+            for (const auto& edge : loop.orderedEdges) box.expand(edge->boundingBox());
+            return 0.5 * (box.max().x - box.min().x);
+        };
+        EXPECT_NEAR(sizeOf(region.outer) - sizeOf(region.holes.front()), 3.0, 0.5);
+    }
+}
+
+// A side that runs into the arc beside it a second time, before the arc's first chord is out.
+TEST(ProfileRegionsTest, ASideThatCrossesTheArcBesideItIsFound) {
+    for (const double by : {0.3, 0.1, 0.03, 0.01}) {
+        SCOPED_TRACE(by);
+        // The arc leaves (10, 0) upwards; the side comes to there from the left of it, across it.
+        const Vec2 corner(10, 0), across(10 * std::cos(by), 10 * std::sin(by));
+        const Vec2 beyond = corner + (across - corner) * 3.0;
+        const Vec2 foot(0, 10);
+        const auto arc = std::make_shared<hz::draft::DraftArc>(Vec2(0, 0), 10.0, 0.0, kPi / 2);
+        const Profile crossed = {arc, std::make_shared<DraftLine>(foot, Vec2(20, 30)),
+                                 std::make_shared<DraftLine>(Vec2(20, 30), beyond),
+                                 std::make_shared<DraftLine>(beyond, corner)};
+        const auto found = ProfileValidator::regions(crossed);
+        EXPECT_FALSE(found.ok());
+        EXPECT_NE(found.errorMessage.find("the profile crosses itself at ("), std::string::npos)
+            << found.errorMessage;
+        EXPECT_FALSE(ProfileValidator::validate(crossed).isClosed);
+        // From its other side, it does not.
+        const Vec2 clear = corner + Vec2(1.0, by) * 3.0;
+        const Profile sound = {arc, std::make_shared<DraftLine>(foot, Vec2(20, 30)),
+                               std::make_shared<DraftLine>(Vec2(20, 30), clear),
+                               std::make_shared<DraftLine>(clear, corner)};
+        const auto one = ProfileValidator::regions(sound);
+        EXPECT_TRUE(one.ok()) << one.errorMessage;
     }
 }

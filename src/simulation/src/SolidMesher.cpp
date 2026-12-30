@@ -40,7 +40,10 @@ Aabb solidAabb(const topo::Solid& solid) {
 }
 
 TetMesh meshSolidBoundingBox(const topo::Solid& solid, int nx, int ny, int nz) {
-    const Aabb box = solidAabb(solid);
+    return meshOfBox(solidAabb(solid), nx, ny, nz);
+}
+
+TetMesh meshOfBox(const Aabb& box, int nx, int ny, int nz) {
     if (!box.valid) return {};
 
     const double sx = box.max.x - box.min.x;

@@ -5,6 +5,7 @@
 #include <iterator>
 #include <utility>
 
+#include "../Gauss.h"
 #include "../exactboolean/Work.h"
 #include "horizon/math/Constants.h"
 
@@ -15,18 +16,62 @@ using math::Vec3;
 
 namespace {
 
-/// The angle of the point @p f of the way along @p curve, an arc or a circle, about its middle.
-double angleAt(const LoopCurve& curve, double f) {
-    return curve.ownStart + curve.sweep * (curve.forward ? f : 1.0 - f);
+/// How far along @p curve, from 0 to 1, something changes: at its ends, eight times each time round
+/// a curve that goes round something, and at a B-spline's knots and midway between them.
+std::vector<double> partsOf(const LoopCurve& curve) {
+    std::vector<double> parts{0.0};
+    if (curve.kind == LoopCurve::Kind::Spline) {
+        for (const double knot : curve.spline->knots()) {
+            if (!(knot > parts.back())) continue;
+            parts.push_back(0.5 * (parts.back() + knot));
+            parts.push_back(knot);
+        }
+        if (!curve.forward) {
+            for (double& part : parts) part = 1.0 - part;
+            std::reverse(parts.begin(), parts.end());
+        }
+        return parts;
+    }
+    const int n = curve.curved()
+                      ? std::max(1, static_cast<int>(std::ceil(curve.sweep / (math::kPi / 4.0))))
+                      : 1;
+    for (int k = 1; k <= n; ++k) parts.push_back(static_cast<double>(k) / n);
+    return parts;
+}
+
+/// Has @p add take places along @p curve, an ellipse or a B-spline, with how much of its length
+/// each counts for.
+template <class Add>
+void alongFree(const LoopCurve& curve, const Add& add) {
+    const std::vector<double> parts = partsOf(curve);
+    for (std::size_t i = 1; i < parts.size(); ++i) {
+        gaussBetween(parts[i - 1], parts[i], [&](double f, double counts) {
+            const double own = curve.ownAt(f);
+            add(curve.ownPoint(own), curve.ownRun(own).length() * curve.sweep * counts);
+        });
+    }
 }
 
 double lengthOf(const LoopCurve& curve) {
-    return curve.curved() ? curve.radius * curve.sweep : (curve.end - curve.start).length();
+    if (!curve.curved()) return (curve.end - curve.start).length();
+    if (curve.isRound()) return curve.radius * curve.sweep;
+    double length = 0.0;
+    alongFree(curve, [&](const Vec2&, double counts) { length += counts; });
+    return length;
 }
 
 /// The middle of @p curve, by length.
 Vec2 middleOf(const LoopCurve& curve) {
     if (!curve.curved()) return (curve.start + curve.end) * 0.5;
+    if (!curve.isRound()) {
+        Vec2 moment;
+        double length = 0.0;
+        alongFree(curve, [&](const Vec2& at, double counts) {
+            moment += at * counts;
+            length += counts;
+        });
+        return moment / length;
+    }
     const double half = 0.5 * curve.sweep;
     const double mid = curve.ownStart + half;
     return curve.center +
@@ -113,18 +158,17 @@ void pairWithMiddles(const std::vector<double>& places, const std::vector<double
     }
 }
 
-/// The places where something changes on @p section: its corners, and an arc at least eight times
-/// each time round.
+/// The places where something changes on @p section: its corners, and between them those of
+/// partsOf().
 std::vector<double> breaksOf(const LoftOutline& section) {
     std::vector<double> breaks;
     const auto& curves = section.loop().curves;
     for (std::size_t i = 0; i < curves.size(); ++i) {
         const double from = section.starts()[i], to = section.starts()[i + 1];
-        const int parts =
-            curves[i].curved()
-                ? std::max(1, static_cast<int>(std::ceil(curves[i].sweep / (math::kPi / 4.0))))
-                : 1;
-        for (int k = 0; k < parts; ++k) breaks.push_back(from + (to - from) * k / parts);
+        const std::vector<double> parts = partsOf(curves[i]);
+        for (std::size_t k = 0; k + 1 < parts.size(); ++k) {
+            breaks.push_back(from + (to - from) * parts[k]);
+        }
     }
     return breaks;
 }
@@ -154,11 +198,7 @@ double turnBetween(const Side& a, const Side& b) {
         }
     }
     // Then where its slope is none, each part of it where nothing changes integrated exactly, or as
-    // good as (Gauss, 8 points).
-    static constexpr std::array<double, 4> kAt = {0.1834346424956498, 0.5255324099163290,
-                                                  0.7966664774136267, 0.9602898564975363};
-    static constexpr std::array<double, 4> kCounts = {0.3626837833783620, 0.3137066458778873,
-                                                      0.2223810344533745, 0.1012285362903763};
+    // good as.
     const std::vector<double> breaksA = breaksOf(a.of), breaksB = breaksOf(b.of);
     const auto slope = [&](double turn) {
         stopIfCancelled();
@@ -168,14 +208,10 @@ double turnBetween(const Side& a, const Side& b) {
         breaks.push_back(breaks.front() + 1.0);
         double sum = 0.0;
         for (std::size_t i = 0; i + 1 < breaks.size(); ++i) {
-            const double mid = 0.5 * (breaks[i] + breaks[i + 1]);
-            const double half = 0.5 * (breaks[i + 1] - breaks[i]);
-            if (!(half > 0.0)) continue;
-            for (std::size_t k = 0; k < kAt.size(); ++k) {
-                for (const double at : {mid - half * kAt[k], mid + half * kAt[k]}) {
-                    sum += half * kCounts[k] * a.at(wrapped(at)).dot(b.runs(wrapped(at + turn)));
-                }
-            }
+            if (!(breaks[i + 1] > breaks[i])) continue;
+            gaussBetween(breaks[i], breaks[i + 1], [&](double at, double counts) {
+                sum += counts * a.at(wrapped(at)).dot(b.runs(wrapped(at + turn)));
+            });
         }
         return sum;
     };
@@ -280,6 +316,10 @@ Vec3 LoftOutline::area() const {
     for (const LoopCurve& curve : m_loop.curves) {
         area += 0.5 * (curve.start - m_centre).cross(curve.end - m_centre);
         if (!curve.curved()) continue;
+        if (!curve.isRound()) {
+            area += 0.5 * (twiceSweptArea(curve) - curve.start.cross(curve.end));
+            continue;
+        }
         const double beyond =
             0.5 * curve.radius * curve.radius * (curve.sweep - std::sin(curve.sweep));
         area += curve.forward ? beyond : -beyond;
@@ -288,7 +328,7 @@ Vec3 LoftOutline::area() const {
 }
 
 std::vector<double> LoftOutline::corners() const {
-    if (isRound()) return {};
+    if (isWhole()) return {};
     return {m_starts.begin(), m_starts.end() - 1};
 }
 
@@ -308,8 +348,7 @@ Vec2 LoftOutline::at(double place) const {
     const LoopCurve& curve = m_loop.curves[i];
     const double f = along(i, place);
     if (!curve.curved()) return curve.start + (curve.end - curve.start) * f;
-    const double angle = angleAt(curve, f);
-    return curve.center + Vec2(std::cos(angle), std::sin(angle)) * curve.radius;
+    return curve.ownPoint(curve.ownAt(f));
 }
 
 Vec2 LoftOutline::runs(double place) const {
@@ -319,8 +358,10 @@ Vec2 LoftOutline::runs(double place) const {
         const Vec2 by = curve.end - curve.start;
         return by * (m_length / by.length());
     }
-    const double angle = angleAt(curve, along(i, wrapped(place)));
-    return Vec2(-std::sin(angle), std::cos(angle)) * (curve.forward ? m_length : -m_length);
+    const Vec2 way =
+        curve.ownRun(curve.ownAt(along(i, wrapped(place)))) * (curve.forward ? 1.0 : -1.0);
+    return way * (curve.isRound() ? m_length / curve.radius
+                                  : curve.sweep / (m_starts[i + 1] - m_starts[i]));
 }
 
 double across(const Pairs& pairs, double place, std::size_t from) {

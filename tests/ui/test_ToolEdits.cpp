@@ -150,6 +150,24 @@ TEST(ToolEditsTest, AStretchIsKeptAndUndone) {
     EXPECT_TRUE(near(all<hz::draft::DraftLine>(w)[0]->end(), Vec2(15, 3)));
 }
 
+// A part of an ellipse has grips at its ends: one dragged ends it where the ellipse is towards the
+// cursor, and the ellipse stays as it is.
+TEST(ToolEditsTest, APartOfAnEllipseIsDraggedByItsEnds) {
+    MainWindow w;
+    ToolDriver drive(w);
+    auto half = std::make_shared<hz::draft::DraftEllipse>(Vec2(0, 0), 8.0, 4.0);
+    half->setPart(0.0, hz::math::kPi);
+    w.activeDocument()->draftDocument().addEntity(half);
+    trigger(w, "tool_select");
+    drive.click(Vec2(0, 4));
+    drive.drag(Vec2(-8, 0), Vec2(0, 6));
+    const auto ellipses = all<hz::draft::DraftEllipse>(w);
+    ASSERT_EQ(ellipses.size(), 1u);
+    EXPECT_TRUE(near(ellipses[0]->startPoint(), Vec2(8, 0)));
+    EXPECT_TRUE(near(ellipses[0]->endPoint(), Vec2(0, 4)));
+    EXPECT_NEAR(ellipses[0]->semiMajor(), 8.0, 1e-12);
+}
+
 // Another tool chosen in the middle of a drag puts back what was dragged, as
 // Escape does. It was left moved, with no command to undo it: the Select
 // tool's grips and Polyline Edit's vertices.

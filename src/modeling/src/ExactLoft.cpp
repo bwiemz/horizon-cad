@@ -11,6 +11,7 @@
 #include <utility>
 
 #include "ExactProfile.h"
+#include "SketchSplines.h"
 #include "exactblend/Body.h"
 #include "exactboolean/Places.h"
 #include "exactboolean/Work.h"
@@ -247,17 +248,45 @@ private:
     std::vector<Pairs> m_between;
 };
 
+/// @p curve, a B-spline of an outline on @p plane, from the part @p from of it to the part @p to as
+/// the outline goes, which is past 1 on a whole one's second time round. Its parameter goes from 0
+/// to 1.
+std::shared_ptr<const geo::NurbsCurve> splineOn(const draft::SketchPlane& plane,
+                                                const LoopCurve& curve, double from, double to) {
+    double lo = curve.ownAt(from), hi = curve.ownAt(to);
+    if (!curve.forward) {
+        std::swap(lo, hi);
+        // From the end on back, it is past the start where the other way is past the end.
+        if (curve.isWhole && lo < 0.0) {
+            lo += 1.0;
+            hi += 1.0;
+        }
+    }
+    geo::NurbsCurve part = fromZeroToOne(roundOf(*curve.spline, lo, hi));
+    if (!curve.forward) part = otherWay(part);
+    std::vector<Vec3> points;
+    points.reserve(part.controlPoints().size());
+    for (const Vec3& p : part.controlPoints()) points.push_back(plane.localToWorld({p.x, p.y}));
+    return std::make_shared<const geo::NurbsCurve>(std::move(points), part.weights(), part.knots(),
+                                                   part.degree());
+}
+
 /// @p section from @p from to @p to, up to once round, which is within one of its curves.
 Reach partOf(const LoftOutline& section, double from, double to) {
     const std::size_t which = section.curveAt(0.5 * (from + to));
     const LoopCurve& curve = section.loop().curves[which];
     // The curve as it is reached the second time round, where the part is past the start.
     const double turn = std::floor(0.5 * (from + to));
-    const bool isRound = curve.kind == LoopCurve::Kind::Circle;
-    const double a = section.along(which, isRound ? from : from - turn);
-    const double b = section.along(which, isRound ? to : to - turn);
+    const double a = section.along(which, curve.isWhole ? from : from - turn);
+    const double b = section.along(which, curve.isWhole ? to : to - turn);
     const draft::SketchPlane& plane = section.plane();
     Reach part;
+    if (curve.kind == LoopCurve::Kind::Spline) {
+        part.spline = splineOn(plane, curve, a, b);
+        part.from = part.spline->controlPoints().front();
+        part.to = part.spline->controlPoints().back();
+        return part;
+    }
     part.isRound = curve.curved();
     if (!part.isRound) {
         part.from = plane.localToWorld(curve.start + (curve.end - curve.start) * a);
@@ -265,14 +294,24 @@ Reach partOf(const LoftOutline& section, double from, double to) {
             plane.localToWorld(b == 1.0 ? curve.end : curve.start + (curve.end - curve.start) * b);
         return part;
     }
-    // Its own circle, seen from where the loft goes: turned over where that is the plane's back.
-    const geo::Frame own = curve.ownFrame(plane, Vec3{});
-    const bool isFront = own.z.dot(section.way()) > 0.0;
-    part.middle = own.origin;
-    part.radius = curve.radius;
-    part.x = own.x;
-    part.y = isFront ? own.y : own.y * -1.0;
-    const double start = curve.forward ? 0.0 : curve.sweep;
+    // As it is seen from where the loft goes: turned over where that is the plane's back.
+    const bool isFront = plane.normal().dot(section.way()) > 0.0;
+    double start = curve.forward ? 0.0 : curve.sweep;
+    if (curve.isRound()) {
+        const geo::Frame own = curve.ownFrame(plane, Vec3{});
+        part.middle = own.origin;
+        part.radius = part.other = curve.radius;
+        part.x = own.x;
+        part.y = own.y;
+    } else {
+        part.middle = plane.localToWorld(curve.center);
+        part.radius = curve.major.length();
+        part.other = curve.minor.length();
+        part.x = (plane.localToWorld(curve.center + curve.major) - part.middle) / part.radius;
+        part.y = (plane.localToWorld(curve.center + curve.minor) - part.middle) / part.other;
+        start += curve.ownStart;
+    }
+    if (!isFront) part.y = part.y * -1.0;
     const double turns = curve.forward ? curve.sweep : -curve.sweep;
     part.first = (start + turns * a) * (isFront ? 1.0 : -1.0);
     part.last = (start + turns * b) * (isFront ? 1.0 : -1.0);
@@ -285,8 +324,11 @@ Reach partOf(const LoftOutline& section, double from, double to) {
 Stretch stretchOf(const LoftOutline& section, double from, double to) {
     const std::size_t which = section.curveAt(0.5 * (from + to));
     const LoopCurve& curve = section.loop().curves[which];
-    const double turn = curve.kind == LoopCurve::Kind::Circle ? 0.0 : std::floor(0.5 * (from + to));
+    const double turn = curve.isWhole ? 0.0 : std::floor(0.5 * (from + to));
     const double a = section.along(which, from - turn), b = section.along(which, to - turn);
+    if (curve.kind == LoopCurve::Kind::Spline && b > 1.0) {
+        return {splineOn(section.plane(), curve, a, b), 0.0, 1.0};
+    }
     const Course<geo::Curve3> course = curve.curve(section.plane(), Vec3{}, true);
     const double length = course.end - course.start;
     return {course.curve, course.start + length * a,
@@ -432,7 +474,7 @@ private:
         const LoftOutline& on = m_laid.sections()[section];
         const double place = m_laid.marksOf(section)[mark];
         const std::size_t curve = on.curveAt(place);
-        if (on.isRound() || on.starts()[curve] != place) return std::nullopt;
+        if (on.isWhole() || on.starts()[curve] != place) return std::nullopt;
         return curve;
     }
 
@@ -574,7 +616,8 @@ private:
             const auto on = sideThrough(parts, through, m_tolerance);
             if (!on) {
                 throw Refusal{
-                    "its arcs change too much from one section to the next to go through smoothly"};
+                    "its curves change too much from one section to the next to go through "
+                    "smoothly"};
             }
             const int face = m_body.face(on->surface, on->reversed, names[i]);
             if (isLevelNamed) m_levels.emplace(names[i], level);

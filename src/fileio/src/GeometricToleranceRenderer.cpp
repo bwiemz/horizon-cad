@@ -11,14 +11,15 @@
 #include <utility>
 #include <vector>
 
+#include "SheetLines.h"
 #include "horizon/drafting/DraftArc.h"
 #include "horizon/drafting/DraftCircle.h"
 #include "horizon/drafting/DraftLine.h"
 #include "horizon/drafting/DraftText.h"
 #include "horizon/math/Constants.h"
+#include "horizon/modeling/DrawingProjection.h"
 #include "horizon/modeling/DrawingView.h"
 #include "horizon/modeling/GeometricTolerance.h"
-#include "horizon/modeling/Naming.h"
 
 namespace hz::io {
 
@@ -227,100 +228,128 @@ void drawFrame(Entities& out, const model::FeatureControlFrame& f, const std::st
     }
 }
 
-/// An edge as the view shows it on the sheet: a circle seen end-on, or a
-/// line from @p a to @p b (a straight edge, or the outermost piece of a
-/// curve).
+using sheet::Anchor;
+
+/// An edge as the view shows it: a circle seen end-on, or a line, straight or not.
 struct Shape {
     bool circle = false;
-    Vec2 centre;
+    Vec2 centre;  ///< on the sheet, as the radius is
     double radius = 0.0;
-    Vec2 a;
-    Vec2 b;
+    model::ProjectedEdge line;
+    double middle = 0.5;  ///< the part of the way along the line where its frames are drawn from
 };
 
-/// A point on an edge and the way out of the view from it.
-struct Anchor {
-    Vec2 at;
-    Vec2 out;
-};
+/// The runs of a straight edge as one line, end to end.
+model::ProjectedEdge joined(const std::vector<const model::ProjectedEdge*>& lines) {
+    model::ProjectedEdge whole = *lines.front();
+    const Vec2 start = whole.a;
+    Vec2 along = whole.b - whole.a;
+    double low = 0.0, high = 0.0;
+    for (const model::ProjectedEdge* line : lines) {
+        for (const Vec2& p : {line->a, line->b}) {
+            const double t = (p - start).dot(along);
+            if (t < low) whole.a = p;
+            if (t > high) whole.b = p;
+            low = std::min(low, t);
+            high = std::max(high, t);
+        }
+    }
+    return whole;
+}
 
-std::string keyOf(const std::string& tag) {
-    return model::withoutPiece(model::logicalEdge(tag));
+/// Whether @p lines, none of them curved, run along @p whole, end to end of them all.
+bool isStraight(const std::vector<const model::ProjectedEdge*>& lines,
+                const model::ProjectedEdge& whole) {
+    const Vec2 along = whole.b - whole.a;
+    const double length = along.length();
+    if (!(length > 0.0)) return true;
+    const auto isBeside = [&](const Vec2& p) {
+        return std::abs(along.cross(p - whole.a)) <= 1e-3 * length * length;
+    };
+    return std::all_of(lines.begin(), lines.end(), [&](const model::ProjectedEdge* line) {
+        return isBeside(line->a) && isBeside(line->b);
+    });
+}
+
+/// The circle that @p lines are the chords of, as the rim of a hole in flat faces is; none where
+/// they are of no circle, or of too little of one.
+std::optional<Shape> circleOf(const std::vector<const model::ProjectedEdge*>& lines,
+                              const model::DrawingView& view) {
+    Vec2 centre;
+    double drawn = 0.0;
+    for (const model::ProjectedEdge* line : lines) {
+        centre = centre + line->a + line->b;
+        drawn += line->length();
+    }
+    const double count = 2.0 * static_cast<double>(lines.size());
+    centre = centre / count;
+    double radius = 0.0;
+    double least = std::numeric_limits<double>::max();
+    double most = 0.0;
+    for (const model::ProjectedEdge* line : lines) {
+        for (const Vec2& p : {line->a, line->b}) {
+            const double away = p.distanceTo(centre);
+            radius += away / count;
+            least = std::min(least, away);
+            most = std::max(most, away);
+        }
+    }
+    if (lines.size() < 3 || most - least > 0.05 * radius || drawn < 1.5 * math::kPi * radius) {
+        return std::nullopt;
+    }
+    Shape shape;
+    shape.circle = true;
+    shape.centre = view.toSheet(centre);
+    shape.radius = radius * view.scale;
+    return shape;
 }
 
 std::optional<Shape> shapeOf(const model::DrawingView& view, const std::string& key,
                              const Vec2& viewCentre) {
-    std::vector<std::pair<Vec2, Vec2>> pieces;
-    for (const model::ProjectedEdge& e : view.edges) {
-        if (keyOf(e.sourceEdge.tag()) == key)
-            pieces.emplace_back(view.toSheet(e.a), view.toSheet(e.b));
-    }
-    if (pieces.empty()) return std::nullopt;
-    std::vector<Vec2> points;
-    for (const auto& [a, b] : pieces) {
-        points.push_back(a);
-        points.push_back(b);
-    }
-    Vec2 centre{0.0, 0.0};
-    for (const Vec2& p : points) centre = centre + p;
-    centre = centre / static_cast<double>(points.size());
-
-    // Its principal direction: along it, how far it runs; across it, how far
-    // it strays from a line.
-    double sxx = 0.0;
-    double syy = 0.0;
-    double sxy = 0.0;
-    for (const Vec2& p : points) {
-        const Vec2 d = p - centre;
-        sxx += d.x * d.x;
-        syy += d.y * d.y;
-        sxy += d.x * d.y;
-    }
-    const double angle = 0.5 * std::atan2(2.0 * sxy, sxx - syy);
-    const Vec2 along{std::cos(angle), std::sin(angle)};
-    const Vec2 across{-along.y, along.x};
-    double low = std::numeric_limits<double>::max();
-    double high = std::numeric_limits<double>::lowest();
-    double stray = 0.0;
-    for (const Vec2& p : points) {
-        const double t = (p - centre).dot(along);
-        low = std::min(low, t);
-        high = std::max(high, t);
-        stray = std::max(stray, std::abs((p - centre).dot(across)));
-    }
+    const auto lines = sheet::linesOf(view, key);
+    if (lines.empty()) return std::nullopt;
     Shape shape;
-    if (stray <= std::max(1e-6, 1e-3 * (high - low))) {
-        shape.a = centre + along * low;
-        shape.b = centre + along * high;
-        return shape;
+    if (std::all_of(lines.begin(), lines.end(), [](const auto* line) { return !line->curve; })) {
+        shape.line = joined(lines);
+        if (isStraight(lines, shape.line)) return shape;
+        if (auto circle = circleOf(lines, view)) return circle;
     }
-    // A circle: its points as far from their centre as each other.
-    double radius = 0.0;
-    for (const Vec2& p : points) radius += p.distanceTo(centre);
-    radius /= static_cast<double>(points.size());
-    double off = 0.0;
-    for (const Vec2& p : points) off = std::max(off, std::abs(p.distanceTo(centre) - radius));
-    if (pieces.size() >= 3 && radius > 1e-6 && off <= 0.05 * radius) {
-        shape.circle = true;
-        shape.centre = centre;
-        shape.radius = radius;
-        return shape;
+    // A circle, or most of one.
+    if (const auto round = lines.front()->round()) {
+        double drawn = 0.0;
+        for (const model::ProjectedEdge* line : lines) {
+            if (line->round() && !line->covered) drawn += line->length();
+        }
+        if (round->whole || drawn >= 1.5 * math::kPi * round->radius) {
+            shape.circle = true;
+            shape.centre = view.toSheet(round->centre);
+            shape.radius = round->radius * view.scale;
+            return shape;
+        }
     }
-    // Another curve (an arc, a spline): its piece furthest out of the view.
-    const auto outermost =
-        std::max_element(pieces.begin(), pieces.end(), [&](const auto& l, const auto& r) {
-            return ((l.first + l.second) * 0.5).distanceTo(viewCentre) <
-                   ((r.first + r.second) * 0.5).distanceTo(viewCentre);
-        });
-    shape.a = outermost->first;
-    shape.b = outermost->second;
+    // Another curve (an arc, a spline): from where it is farthest out of the view.
+    constexpr int kPlaces = 64;
+    double farthest = -1.0;
+    for (const model::ProjectedEdge* line : lines) {
+        for (int i = 1; i < kPlaces; ++i) {
+            const double part = static_cast<double>(i) / kPlaces;
+            const double away = view.toSheet(line->at(part)).distanceTo(viewCentre);
+            if (away <= farthest * (1.0 + 1e-9)) continue;
+            farthest = away;
+            shape.line = *line;
+            shape.middle = part;
+        }
+    }
     return shape;
 }
 
-/// The point @p t of the way along a line shape, and out of the view from it.
-Anchor along(const Shape& shape, double t, const Vec2& viewCentre) {
-    const Vec2 at = shape.a + (shape.b - shape.a) * t;
-    const Vec2 run = shape.b - shape.a;
+/// The point @p off the middle of a line shape, by parts of the way along it, and out of the view
+/// from it.
+Anchor along(const model::DrawingView& view, const Shape& shape, double off,
+             const Vec2& viewCentre) {
+    const double part = std::clamp(shape.middle + off, 0.05, 0.95);
+    const Vec2 at = view.toSheet(shape.line.at(part));
+    const Vec2 run = shape.line.at(part + 0.01) - shape.line.at(part - 0.01);
     Vec2 out;
     if (run.length() < 1e-9) {
         // An edge seen end-on, as a point: out from the view's middle.
@@ -408,14 +437,14 @@ std::vector<std::shared_ptr<draft::DraftEntity>> GeometricToleranceRenderer::ren
         datums.resize(keys.size());
     };
     for (const model::FeatureControlFrame& f : view.tolerances) {
-        const std::size_t k = keyAt(keyOf(f.feature.tag()));
+        const std::size_t k = keyAt(sheet::edgeKey(f.feature.tag()));
         grow();
         std::string tolerance = toleranceText(f, value);
         std::vector<double> cells = cellsOf(f, tolerance);
         frames[k].push_back({&f, std::move(tolerance), std::move(cells)});
     }
     for (const model::DatumFeature& d : view.datums) {
-        const std::size_t k = keyAt(keyOf(d.feature.tag()));
+        const std::size_t k = keyAt(sheet::edgeKey(d.feature.tag()));
         grow();
         datums[k].push_back(&d);
     }
@@ -440,7 +469,7 @@ std::vector<std::shared_ptr<draft::DraftEntity>> GeometricToleranceRenderer::ren
         } else if (!frames[k].empty()) {
             drawOnLeader(
                 out, frames[k],
-                shape->circle ? around(*shape, kFrameAngle) : along(*shape, 0.5, viewCentre));
+                shape->circle ? around(*shape, kFrameAngle) : along(view, *shape, 0.0, viewCentre));
         }
         // Datums along the edge, clear of its frames' leader at its middle.
         for (std::size_t i = firstDatum; i < datums[k].size(); ++i) {
@@ -448,8 +477,7 @@ std::vector<std::shared_ptr<draft::DraftEntity>> GeometricToleranceRenderer::ren
             const Anchor anchor =
                 shape->circle
                     ? around(*shape, kDatumAngle + 30.0 * n)
-                    : along(*shape, std::max(0.05, (frames[k].empty() ? 0.5 : 0.25) - 0.15 * n),
-                            viewCentre);
+                    : along(view, *shape, (frames[k].empty() ? 0.0 : -0.25) - 0.15 * n, viewCentre);
             drawDatum(out, datums[k][i]->label, anchor);
         }
     }

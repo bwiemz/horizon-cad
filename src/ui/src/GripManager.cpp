@@ -16,6 +16,7 @@
 #include "horizon/drafting/DraftRectangle.h"
 #include "horizon/drafting/DraftSpline.h"
 #include "horizon/drafting/DraftText.h"
+#include "horizon/math/MathUtils.h"
 
 namespace hz::ui {
 
@@ -56,18 +57,26 @@ std::vector<math::Vec2> GripManager::gripPoints(const draft::DraftEntity& entity
         return e->controlPoints();
     }
 
-    // -- Ellipse: center, major+, major-, minor+, minor- --
+    // -- Ellipse: center, major+, major-, minor+, minor-; of a part, after the center its ends,
+    // which may lie on the others --
     if (auto* e = dynamic_cast<const draft::DraftEllipse*>(&entity)) {
         auto c = e->center();
         double cosR = std::cos(e->rotation());
         double sinR = std::sin(e->rotation());
         double a = e->semiMajor();
         double b = e->semiMinor();
-        return {c,
-                {c.x + a * cosR, c.y + a * sinR},
-                {c.x - a * cosR, c.y - a * sinR},
-                {c.x - b * sinR, c.y + b * cosR},
-                {c.x + b * sinR, c.y - b * cosR}};
+        std::vector<math::Vec2> grips;
+        grips.reserve(7);
+        grips.push_back(c);
+        if (!e->isWhole()) {
+            grips.push_back(e->startPoint());
+            grips.push_back(e->endPoint());
+        }
+        grips.emplace_back(c.x + a * cosR, c.y + a * sinR);
+        grips.emplace_back(c.x - a * cosR, c.y - a * sinR);
+        grips.emplace_back(c.x - b * sinR, c.y + b * cosR);
+        grips.emplace_back(c.x + b * sinR, c.y - b * cosR);
+        return grips;
     }
 
     // -- Text: position --
@@ -220,6 +229,19 @@ bool GripManager::moveGrip(draft::DraftEntity& entity, int gripIndex, const math
             e->setCenter(newPos);
             return true;
         }
+        // The ends of a part: each goes to where the ellipse is towards the cursor.
+        if (!e->isWhole() && (gripIndex == 1 || gripIndex == 2)) {
+            const math::Vec2 way = newPos - e->center();
+            const double c = std::cos(e->rotation()), s = std::sin(e->rotation());
+            const double t = std::atan2((-way.x * s + way.y * c) / e->semiMinor(),
+                                        (way.x * c + way.y * s) / e->semiMajor());
+            const double from = gripIndex == 1 ? t : e->start();
+            const double to = gripIndex == 1 ? e->start() + e->sweep() : t;
+            const double sweep = math::normalizeAngle(to - from);
+            if (sweep > 1e-6) e->setPart(from, sweep);
+            return true;
+        }
+        if (!e->isWhole()) gripIndex -= 2;  // the others, as a whole one has them
         // Major axis endpoints: grips 1,2.
         if (gripIndex == 1 || gripIndex == 2) {
             double dx = newPos.x - e->center().x;

@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "../modeling/ExactShapes.h"
 #include "horizon/document/Document.h"
 #include "horizon/drafting/DimensionStyle.h"
 #include "horizon/drafting/DraftCircle.h"
@@ -23,7 +24,6 @@
 #include "horizon/modeling/GeometricTolerance.h"
 #include "horizon/modeling/PartsList.h"
 #include "horizon/modeling/PrimitiveFactory.h"
-#include "horizon/modeling/SectionView.h"
 #include "horizon/topology/Solid.h"
 
 using hz::doc::Document;
@@ -214,8 +214,8 @@ TEST(DrawingExportTest, SectionsAndDetailsAreCaptionedAndMarked) {
 
     hz::math::BoundingBox bounds;
     for (const auto& v : box->vertices()) bounds.expand(v.point);
-    auto section = hz::model::SectionGenerator::sectionView(*box, bounds.center(),
-                                                            hz::math::Vec3(1.0, 0.0, 0.0));
+    auto section =
+        DrawingGenerator::sectionView(*box, bounds.center(), hz::math::Vec3(1.0, 0.0, 0.0));
     section.role = hz::model::ViewRole::Section;
     section.label = "A";
     section.source = 0;
@@ -223,7 +223,7 @@ TEST(DrawingExportTest, SectionsAndDetailsAreCaptionedAndMarked) {
     section.placement = {30.0, 60.0};
 
     const hz::math::Vec2 centre{(front.boundsMin.x + front.boundsMax.x) / 2.0, front.boundsMin.y};
-    auto detail = DrawingGenerator::detailView(front, centre, 10.0, 1.0);
+    auto detail = DrawingGenerator::detailView(front, centre, 10.0);
     detail.role = hz::model::ViewRole::Detail;
     detail.label = "B";
     detail.source = 0;
@@ -350,7 +350,7 @@ TEST(DrawingExportTest, AnAuxiliaryViewIsCaptionedAndItsArrowPointsAtItsEdge) {
 // Centre lines are drawn on their own layer as chain lines, 2 mm past the
 // outline on paper at any scale; a view told to leave them out has none.
 TEST(DrawingExportTest, CentreLinesRunPastTheOutline) {
-    auto cyl = PrimitiveFactory::makeCylinder(10.0, 30.0, 32);
+    const auto cyl = hz::boolean_cases::named(hz::model::exact::makeCylinder({}, 10.0, 30.0));
     Drawing drawing;
     drawing.views.push_back(DrawingGenerator::makeView(*cyl, hz::model::StandardView::Top));
     drawing.views[0].scale = 0.5;

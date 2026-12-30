@@ -2057,11 +2057,6 @@ Los detalles están en el registro:
         </translation>
     </message>
     <message>
-        <location filename="../src/ui/src/DrawingWorkbench.cpp" line="+7"/>
-        <source>Drawn from facets: %1</source>
-        <translation type="unfinished">Dibujado a partir de facetas: %1</translation>
-    </message>
-    <message>
         <location line="+28"/>
         <source>New Drawing from Part or Assembly</source>
         <translation type="unfinished">Nuevo dibujo a partir de pieza o ensamblaje</translation>
@@ -3708,6 +3703,46 @@ empezar a construir su pieza.</translation>
         <translation>&amp;Nuevo dibujo</translation>
     </message>
     <message>
+        <location filename="../src/ui/src/ModelPicks.cpp" line="+1"/>
+        <source>a circle of radius %1 around %2</source>
+        <translation type="unfinished">un círculo de radio %1 en torno a %2</translation>
+    </message>
+    <message>
+        <location filename="../src/ui/src/ModelPicks.cpp" line="+1"/>
+        <source>an arc of radius %1, %2 – %3</source>
+        <translation type="unfinished">un arco de radio %1, %2 – %3</translation>
+    </message>
+    <message>
+        <location filename="../src/ui/src/ModelPicks.cpp" line="+1"/>
+        <source>%1 edges of two faces, from %2</source>
+        <translation type="unfinished">%1 aristas entre dos caras, desde %2</translation>
+    </message>
+    <message>
+        <location filename="../src/ui/src/ModelPicks.cpp" line="+1"/>
+        <source>a curve, %1 – %2</source>
+        <translation type="unfinished">una curva, %1 – %2</translation>
+    </message>
+    <message>
+        <location filename="../src/ui/src/ModelPicks.cpp" line="+1"/>
+        <source>a cylinder of radius %1, at %2</source>
+        <translation type="unfinished">un cilindro de radio %1, en %2</translation>
+    </message>
+    <message>
+        <location filename="../src/ui/src/ModelPicks.cpp" line="+1"/>
+        <source>a sphere of radius %1, at %2</source>
+        <translation type="unfinished">una esfera de radio %1, en %2</translation>
+    </message>
+    <message>
+        <location filename="../src/ui/src/ModelPicks.cpp" line="+1"/>
+        <source>a cone, at %1</source>
+        <translation type="unfinished">un cono, en %1</translation>
+    </message>
+    <message>
+        <location filename="../src/ui/src/ModelPicks.cpp" line="+1"/>
+        <source>a curved face, at %1</source>
+        <translation type="unfinished">una cara curva, en %1</translation>
+    </message>
+    <message>
         <location filename="../src/ui/src/ModelPicks.cpp" line="+44"/>
         <source>a curve of %1 pieces, from %2</source>
         <translation type="unfinished">una curva de %1 tramos, desde %2</translation>
@@ -5152,6 +5187,11 @@ empezar a construir su pieza.</translation>
         <translation type="unfinished">La forma exacta no coincide con sus facetas</translation>
     </message>
     <message>
+        <location line="+2"/>
+        <source>Imported in flat faces</source>
+        <translation type="unfinished">Importada con caras planas</translation>
+    </message>
+    <message>
         <location line="+581"/>
         <source>All Supported Files (*.hcad *.hzpart *.hzasm *.hzdwg *.dxf *.dwg);;Horizon CAD Drawings (*.hcad);;Horizon Parts (*.hzpart);;Horizon Assemblies (*.hzasm);;Horizon Drawing Sheets (*.hzdwg);;DXF Files (*.dxf);;DWG Files (*.dwg);;All Files (*)</source>
         <translation type="unfinished">Todos los archivos compatibles (*.hcad *.hzpart *.hzasm *.hzdwg *.dxf *.dwg);;Dibujos de Horizon CAD (*.hcad);;Piezas de Horizon (*.hzpart);;Ensamblajes de Horizon (*.hzasm);;Hojas de dibujo de Horizon (*.hzdwg);;Archivos DXF (*.dxf);;Archivos DWG (*.dwg);;Todos los archivos (*)</translation>
@@ -5240,6 +5280,15 @@ empezar a construir su pieza.</translation>
         <source>Exact (integrated on its faces as they were imported; its volume and area to within %1):
 </source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>An imported body in the part could not be read exactly: it is measured as it is here, in flat faces.
+
+</source>
+        <translation type="unfinished">Un cuerpo importado de la pieza no se pudo leer con exactitud: se mide tal como está aquí, con caras planas.
+
+</translation>
     </message>
     <message>
         <location line="-15"/>

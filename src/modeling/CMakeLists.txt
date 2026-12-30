@@ -4,7 +4,9 @@ add_library(hz_modeling STATIC
     src/SeamInsertion.cpp
     src/TrimmedFaceMesher.cpp
     src/MeshEdgeSampler.cpp
+    src/ProfileOutline.cpp
     src/ProfileValidator.cpp
+    src/SketchSplines.cpp
     src/Extrude.cpp
     src/ExactProfile.cpp
     src/Revolve.cpp
@@ -21,6 +23,8 @@ add_library(hz_modeling STATIC
     src/ChamferOp.cpp
     src/MateGeometry.cpp
     src/FacePlane.cpp
+    src/PartPicks.cpp
+    src/DraftedCurve.cpp
     src/EdgeProjection.cpp
     src/AssemblySolver.cpp
     src/RingStack.cpp
@@ -33,6 +37,7 @@ add_library(hz_modeling STATIC
     src/Naming.cpp
     src/Faceting.cpp
     src/FacetExact.cpp
+    src/FlatFaces.cpp
     src/RegionFacets.cpp
     src/ExactBuild.cpp
     src/ReferenceGeometry.cpp
@@ -54,6 +59,11 @@ add_library(hz_modeling STATIC
     src/exactboolean/Assemble.cpp
     src/exactboolean/Work.cpp
     src/ExactBoolean.cpp
+    src/ExactBounds.cpp
+    src/exactview/Close.cpp
+    src/exactview/Curves.cpp
+    src/exactview/Flat.cpp
+    src/exactview/Hidden.cpp
     src/exactblend/Across.cpp
     src/exactblend/Folds.cpp
     src/exactblend/AtOrigin.cpp
@@ -80,6 +90,7 @@ add_library(hz_modeling STATIC
     src/exactblend/Web.cpp
     src/ExactBlend.cpp
     src/ExactLoft.cpp
+    src/ExactDrawing.cpp
     src/ExactSweep.cpp
     src/exactswept/Border.cpp
     src/exactswept/Clear.cpp
@@ -97,7 +108,6 @@ add_library(hz_modeling STATIC
     src/IdealMassProperties.cpp
     src/Measure.cpp
     src/DrawingProjection.cpp
-    src/SectionView.cpp
     src/DrawingView.cpp
     src/HoleCallout.cpp
     src/DrawingDimension.cpp

@@ -71,12 +71,13 @@ struct ExactCounterpart {
     /// encloses <volume>)" among them), NotChecked "<why>" or Disagrees "<exact> vs <faceted>".
     /// Each body is held to its facets on its own, and says its own (BodyMesh::kind and note);
     /// the part's detail is theirs, in order, joined by "; ", and its kind the first of theirs.
-    /// None and empty with a solid.
+    /// With a solid, None and empty, or ImportedInFlatFaces and BuiltPart::flatImports().
     ExactNoteKind noteKind = ExactNoteKind::None;
     std::string note;
     /// What it was made from: each body's definition (its fingerprint: its counts, and each face's
-    /// surface and each edge's curve, bit for bit) and its faces' and edges' names, in order; for
-    /// one an import not exact left without a solid, its note. A build whose part says the same
+    /// surface and each edge's curve, bit for bit) and its faces' and edges' names, in order, and
+    /// what was said of its flat imports; for one an import not exact left without a solid, its
+    /// note. A build whose part says the same
     /// reuses it whole. Empty for one that failed for something that may not happen again (an
     /// exception): never reused.
     std::string madeFrom;

@@ -502,6 +502,31 @@ private:
         });
     }
 
+    /// The one triangle a face is, counter-clockwise in (u, v): flat, of three straight sides, and
+    /// as misfit asks. Triangulating it finds nothing else, and an import in flat faces has
+    /// thousands of them.
+    std::optional<std::array<std::uint32_t, 3>> onlyTriangle(const geo::Surface& s,
+                                                             const Spacing& sp,
+                                                             const Boundary& b) const {
+        if (s.kind() != geo::SurfaceKind::Plane || b.uv.size() != 1 || b.uv[0].size() != 3 ||
+            !b.poles.empty()) {
+            return std::nullopt;
+        }
+        const std::vector<Vec2>& uv = b.uv[0];
+        const std::vector<Vec3>& xyz = b.xyz[0];
+        const Vec2 one = uv[1] - uv[0];
+        const Vec2 two = uv[2] - uv[0];
+        const double across = one.cross(two);
+        // One as thin as this is the triangulation's to judge.
+        if (!(std::fabs(across) > 1e-6 * std::max(one.dot(one), two.dot(two)))) return std::nullopt;
+        const std::array<std::uint32_t, 3> tri = across > 0.0
+                                                     ? std::array<std::uint32_t, 3>{0, 1, 2}
+                                                     : std::array<std::uint32_t, 3>{0, 2, 1};
+        const int m = misfit(s, sp, {uv[tri[0]], uv[tri[1]], uv[tri[2]]},
+                             {xyz[tri[0]], xyz[tri[1]], xyz[tri[2]]}, {true, true, true}, {});
+        return m == kFits ? std::optional(tri) : std::nullopt;
+    }
+
     /// Triangulates the face's region, refining until every triangle fits, into @p out; or
     /// stops at the first round that needs boundary segments halved, listed in @p halve. Each
     /// round's points go into the triangulation in place; a halving changes the boundary, and
@@ -526,6 +551,13 @@ private:
         const Vec2& lo = planned->lo;
         const Vec2& hi = planned->hi;
         const Spacing& sp = planned->spacing;
+        if (const auto tri = onlyTriangle(s, sp, b)) {
+            geo::Triangulation2D region;
+            region.points = b.uv[0];
+            region.triangles = {*tri};
+            emit(f, region, {0, 1, 2}, {}, b.uv[0], b.xyz[0], out);
+            return {};
+        }
         std::vector<std::vector<Vec2>> loopsW = inW(b, sp);
         std::vector<Vec2> interior;
         std::string problem = gridPoints(sp, lo, hi, loopsW, interior);

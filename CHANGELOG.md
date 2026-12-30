@@ -19,6 +19,48 @@ work, not "post-1.0".
 
 ## Unreleased — Toward a beta
 
+- **Every import has exact faces.** A STEP body with a face that cannot be read
+  exactly comes in with flat faces throughout, and the import's report says
+  which face it was and why. It used to be left out. A part saved with such a
+  body was in facets altogether; now it is exact like any other, and so is all
+  that is done to it after: a cut, a pattern, a drawing or a STEP file. While
+  the body is in the part, the status bar says "Imported in flat faces", and
+  Mass Properties says that it measures those. A mate still finds the axis of a
+  round face that came in flat. A body with thin walls is cut finer, so that the
+  flats of one side do not go through the other's. A body is left out only where
+  no flat faces would bound it either, where they would enclose nothing, or
+  where its faces are more than a hundredth of its size off their edges.
+- **Interference on true shapes alone.** An assembly with a part in facets
+  checked all that it touched by facets. It is checked by its own flat faces
+  now, and every other part by its true ones.
+- **Ellipses and splines in profiles.** Extrude, revolve, sweep and loft take
+  a profile with ellipses, parts of them, and splines, alone or among lines and
+  arcs. Each sweeps one true surface, or one from corner to corner where a
+  spline has corners. They used to be refused.
+- **A large profile closes over a small gap.** Its ends may be apart by a
+  ten-millionth of its size, where a millionth of a millimetre was all. So the
+  outline of a face cut at a slant can be projected into a sketch and extruded.
+- **A revolve may touch its axis twice.** What it makes was no valid solid, and
+  the next cut was refused.
+- **Holes close to an edge.** A round hole that ran over the edge of its plate
+  by less than a thousandth of its size was cut, into a face that crossed
+  itself. It is refused with the place, and a wall as thin as that beside a hole
+  is made, where it was refused.
+- **A round face is one face, with its axis and its radius.** Picking a face or
+  an edge, mates, measuring, scripts and the assistant read the part's true
+  shape. They worked on the flats that stood for it. What changes:
+  - The lists of a part's faces and edges say what each is, such as "a cylinder
+    of radius 5" or "a circle of radius 3 around (8, 9, 5)".
+  - An axis made from a round face or a rim that you clicked goes through its
+    own middle. It went through the origin.
+  - A concentric or tangent mate sits on the true axis and radius. An angle
+    from a round part in an older assembly is held as it was.
+  - The face under the cursor is highlighted as it is drawn, round edges too.
+  - A script's `solid_face_count` counts a cylinder's side as one face.
+- **A projected edge is a true curve.** Project Edges draws a rim seen aslant as
+  an ellipse, and any other curve as a spline, and both can be part of a
+  profile. They were chains of 32 lines to a turn. A sketch drawn before keeps
+  its lines, since the part is built from them.
 - **Lofts and sweeps are exact.** A swept rod is a true cylinder, with a true
   ring round each bend, and a lofted side is one true surface from section to
   section. The part stays exact after them, so a hole, a fillet, a shell, a
@@ -47,6 +89,30 @@ work, not "post-1.0".
   old parts, 91 have a feature that cannot be built exactly, and says
   why: most are drafts of twisted or leaning lofts. Files are saved as format
   36, which earlier versions refuse to open.
+- **Drawing sheets are made of true curves.** A hole is a circle in the DXF, PDF
+  and SVG of a sheet, and an arc, an ellipse or a spline is what it is, at any
+  scale. They were short lines, up to 0.01 mm off on paper. What changes:
+  - A dimension on the outline of a round part stays when the sheet's scale or
+    the part's size changes. It used to be lost, and had to be placed again. An
+    older sheet's is moved to the outline that is where it was. If there is none,
+    it is listed when the sheet opens, as before.
+  - The outline of a ball can be given a radius or a diameter.
+  - A length says how long the edge is in the part, also in a view that sees it
+    aslant and in a detail that shows only some of it. It gave the length drawn
+    there, so an edge of 40 mm could read 32.66 in the isometric view.
+  - A dimension on an edge that its view does not show is listed as not drawn.
+    It was left out with nothing said.
+  - A sheet of any scale opens. A round face at a very large one was refused.
+  - Changing a large sheet's scale, or adding to it, takes less time.
+- **Views that are tilted by a hair.** Such a view of a part, and one of a ring
+  or a spline that turns back on itself, could miss a part of the outline, or
+  draw a line that is behind the part as if it were seen. A narrow part of a
+  section had no hatching. A view along a shaft with many holes through it takes
+  seconds where it took twenty.
+- **Parts of ellipses, and splines on their own knots, are kept from DXF.** They
+  were read as many short lines, or as a spline near them. They are written back
+  as they came, drawn as true curves in PDF and SVG, and a sweep can follow
+  them. Drag an ellipse's ends to change the part of it that is drawn.
 - **A sketch, a hole or a mate on a mirrored flat face points out of the part.**
   It pointed into it, so a boss was lost in the part and a hole cut nothing.
 - **A part with a hair-thin rounding has a mass.** Where the edge it follows is

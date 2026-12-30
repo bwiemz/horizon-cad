@@ -297,6 +297,7 @@ TEST(DrawingDocumentIOTest, AScaledViewDrawsAtScaleAndStatesTrueLengths) {
 
     hz::model::LinearDimension dim;
     dim.edge = edge.sourceEdge;
+    dim.value = 40.0;
     const auto drafted = hz::io::DrawingDimensionRenderer::render(view, dim, 5.0);
     ASSERT_NE(drafted, nullptr);
     EXPECT_EQ(drafted->textOverride(), hz::draft::DimensionStyle{}.formatLength(40.0))
@@ -457,8 +458,7 @@ TEST(DrawingDocumentIOTest, SectionsAndDetailsAreKept) {
     ASSERT_EQ(built.views.size(), 6u);
     const auto& section = built.views[4];
     EXPECT_EQ(section.role, hz::model::ViewRole::Section);
-    EXPECT_FALSE(section.sectionLoops.empty()) << "cut through the middle";
-    EXPECT_FALSE(section.sectionHatch.empty());
+    EXPECT_FALSE(section.sectionHatch.empty()) << "cut through the middle";
     const auto& detail = built.views[5];
     EXPECT_EQ(detail.source, 0);
     ASSERT_FALSE(detail.edges.empty());
@@ -817,7 +817,8 @@ TEST(DrawingDocumentIO, ALostDimensionIsReported) {
         (std::vector<std::string>{"view 3: datum B on an edge the part no longer has",
                                   "view 1: a hole callout on an edge the part no longer has"}));
 
-    // An exact cylinder's outline at -x, measured at 1:1, then drawn at 2:1.
+    // An exact cylinder's outline at -x, measured at 1:1, then drawn at 2:1; then the cylinder is a
+    // box, which has none.
     const std::string cylinderPath = (dir / "cylinder.hzpart").string();
     {
         Document part;
@@ -844,7 +845,7 @@ TEST(DrawingDocumentIO, ALostDimensionIsReported) {
             outline = e.sourceEdge.tag();
         }
     }
-    ASSERT_EQ(outline.rfind("primitive_1/side/line:", 0), 0u) << outline;
+    ASSERT_EQ(outline.rfind("primitive_1/side/outline:", 0), 0u) << outline;
     DrawingDocumentSpec measured;
     measured.partPath = cylinderPath;
     measured.views = DrawingDocumentIO::viewsOf(drawing);
@@ -856,13 +857,20 @@ TEST(DrawingDocumentIO, ALostDimensionIsReported) {
     for (hz::io::DrawingViewSpec& v : measured.views) v.scale = 2.0;
     ASSERT_TRUE(DrawingDocumentIO::save(outlined, measured));
     ASSERT_TRUE(DrawingDocumentIO::load(outlined, read, drawing, &error)) << error;
-    // The part still has the face: its outline is drawn elsewhere at 2:1 (re-baselined: the
-    // final review's A-I2; it said "on an edge the part no longer has").
+    EXPECT_TRUE(read.notDrawn.empty()) << "and at any other";
+    EXPECT_EQ(drawing.views[0].dimensions.size(), 1u);
+    {
+        Document part;
+        part.setType(DocumentType::Part);
+        auto box = PrimitiveFeature::makeBox(50.0, 40.0, 30.0);
+        box->restoreFeatureID("primitive_1");
+        part.featureTree().addFeature(std::move(box));
+        ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
+        ASSERT_TRUE(NativeFormat::save(cylinderPath, part));
+    }
+    ASSERT_TRUE(DrawingDocumentIO::load(outlined, read, drawing, &error)) << error;
     EXPECT_EQ(read.notDrawn,
-              std::vector<std::string>{
-                  "view 1: a length on primitive_1/side's outline, which this sheet now draws at "
-                  "another place (its scale, or the face's size, changed): place it again"})
-        << "the copy cut for 2:1 has no line of its name";
+              std::vector<std::string>{"view 1: a length on an edge the part no longer has"});
     EXPECT_TRUE(read.leftOut.empty());
     EXPECT_TRUE(drawing.views[0].dimensions.empty());
     std::filesystem::remove_all(dir);

@@ -15,7 +15,10 @@
 #include "horizon/document/FeatureTree.h"
 #include "horizon/document/ModelCommands.h"
 #include "horizon/document/Sketch.h"
+#include "horizon/drafting/DraftCircle.h"
+#include "horizon/drafting/DraftEllipse.h"
 #include "horizon/drafting/DraftLine.h"
+#include "horizon/drafting/DraftPolyline.h"
 #include "horizon/drafting/DraftRectangle.h"
 #include "horizon/drafting/SketchPlane.h"
 #include "horizon/modeling/EdgeProjection.h"
@@ -271,6 +274,66 @@ TEST(SketchFollowTest, AProjectedEdgeFollowsThePart) {
     EXPECT_TRUE(now->construction()) << "what it was, kept";
     EXPECT_EQ(now->sourceEdge(), edge);
     EXPECT_NEAR(volumeOf(part.doc), 3000.0 + 20.0, 1e-6) << "a guide: the part as it was";
+}
+
+// A rim projected at a slant shapes the part as the ellipse that it is there, and follows the rim.
+// A sketch from before that has it as a polyline keeps one, whose sides the part is made of.
+TEST(SketchFollowTest, ARimAtASlantIsAnEllipseAndAPolylineStaysOne) {
+    using hz::model::ProjectedAs;
+    constexpr double kPi = std::numbers::pi;
+    for (const ProjectedAs as : {ProjectedAs::Curve, ProjectedAs::Polyline}) {
+        SCOPED_TRACE(as == ProjectedAs::Curve ? "an ellipse" : "a polyline");
+        Document doc;
+        doc.setType(hz::doc::DocumentType::Part);
+        doc.featureTree().addFeature(hz::doc::PrimitiveFeature::makeCylinder(5, 10));
+        hz::doc::Feature* bar = doc.featureTree().feature(0);
+        ASSERT_TRUE(doc.rebuildModel()) << doc.lastBuildMessage();
+        const std::string rim =
+            hz::model::edgeNameBetween(bar->featureID() + "/top", bar->featureID() + "/side");
+        const Vec3 way = Vec3(0, -0.6, 0.8);
+        auto sketch = std::make_shared<Sketch>(SketchPlane(Vec3(0, 0, 40), way, Vec3::UnitX));
+        std::string why;
+        ASSERT_NE(doc.exactSolid(), nullptr);
+        auto drawn = hz::model::projectEdge(*doc.exactSolid(), rim, sketch->plane(), &why, as);
+        ASSERT_NE(drawn, nullptr) << rim << ": " << why;
+        drawn->setSourceEdge(rim);
+        const uint64_t id = drawn->id();
+        sketch->addEntity(drawn);
+        doc.addSketch(sketch);
+        auto post = std::make_unique<hz::doc::ExtrudeFeature>(sketch, way, 5.0);
+        post->setOperation(BodyOperation::NewBody);
+        doc.featureTree().addFeature(std::move(post));
+
+        for (const double radius : {5.0, 7.0}) {
+            SCOPED_TRACE(radius);
+            ASSERT_TRUE(bar->setParameter("radius", radius));
+            doc.featureTree().markChanged();
+            ASSERT_TRUE(doc.rebuildModel()) << doc.lastBuildMessage();
+            std::shared_ptr<hz::draft::DraftEntity> now;
+            for (const auto& entity : sketch->entities()) {
+                if (entity->id() == id) now = entity;
+            }
+            ASSERT_NE(now, nullptr);
+            double area = 0.0;
+            if (as == ProjectedAs::Curve) {
+                const auto* oval = dynamic_cast<const hz::draft::DraftEllipse*>(now.get());
+                ASSERT_NE(oval, nullptr);
+                EXPECT_NEAR(oval->semiMajor(), radius, 1e-9);
+                EXPECT_NEAR(oval->semiMinor(), radius * 0.8, 1e-9);
+                area = kPi * radius * radius * 0.8;
+            } else {
+                const auto* polyline = dynamic_cast<const hz::draft::DraftPolyline*>(now.get());
+                ASSERT_NE(polyline, nullptr);
+                EXPECT_EQ(polyline->points().size(), 32U);
+                area = 16.0 * std::sin(kPi / 16.0) * radius * radius * 0.8;
+            }
+            ASSERT_NE(doc.exactSolid(), nullptr);
+            const double volume =
+                hz::model::MassPropertiesCalculator::compute(*doc.exactSolid()).volume;
+            const double both = kPi * radius * radius * 10.0 + area * 5.0;
+            EXPECT_NEAR(volume, both, 1e-6 * both);
+        }
+    }
 }
 
 // An edge that shapes the part (not construction) and is gone fails the

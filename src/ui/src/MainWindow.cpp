@@ -557,7 +557,7 @@ void MainWindow::createMenus() {
     exportDxf->setObjectName(QStringLiteral("export_dxf"));
     // Offer what the active document has: a part's body, or a drawing.
     connect(exportMenu, &QMenu::aboutToShow, this, [=, this] {
-        const bool hasBody = !m_assembly && m_document->solid() != nullptr;
+        const bool hasBody = !m_assembly && m_document->exactOrFacetedSolid() != nullptr;
         for (QAction* a : {exportStep, exportStl, export3mf, exportGltf}) a->setEnabled(hasBody);
         // An assembly goes out as a STEP assembly (Phase 153).
         if (m_assembly && !m_assembly->components().empty()) exportStep->setEnabled(true);
@@ -1651,6 +1651,8 @@ QString MainWindow::exactNoteText(doc::ExactNoteKind kind) {
             return tr("Exact form not checked");
         case doc::ExactNoteKind::Disagrees:
             return tr("Exact form disagrees with its facets");
+        case doc::ExactNoteKind::ImportedInFlatFaces:
+            return tr("Imported in flat faces");
         case doc::ExactNoteKind::None:
             break;
     }
@@ -3583,7 +3585,7 @@ void MainWindow::onProjectEdges() {
         statusBar()->showMessage(tr("Edges are projected into a sketch: edit one first"));
         return;
     }
-    const topo::Solid* solid = m_document->solid();
+    const topo::Solid* solid = m_document->exactOrFacetedSolid();
     if (solid == nullptr) {
         statusBar()->showMessage(tr("There is no part to project edges from"));
         return;
@@ -3693,11 +3695,12 @@ void MainWindow::onNewSketchOnPlane(int which) {
 }
 
 void MainWindow::onNewSketchOnFace() {
-    if (m_assembly || !m_document->solid()) {
+    const topo::Solid* part = m_assembly ? nullptr : m_document->exactOrFacetedSolid();
+    if (part == nullptr) {
         statusBar()->showMessage(tr("There is no part to sketch on a face of"));
         return;
     }
-    const std::vector<PlaneChoice> faces = planarFacesOf(*m_document->solid());
+    const std::vector<PlaneChoice> faces = planarFacesOf(*part);
     if (faces.empty()) {
         statusBar()->showMessage(tr("The part has no flat face to sketch on"));
         return;
@@ -3919,9 +3922,15 @@ void MainWindow::onMassProperties() {
         }
         const bool tolerant = standOff > topo::exactTolerance(*exact).linear;
         const bool imported = madeOfImportsAlone(*m_document);
+        // Exact of what the part is; of a flat import, that is its flat faces.
+        const QString first =
+            m_document->exactNoteKind() == doc::ExactNoteKind::ImportedInFlatFaces
+                ? header + tr("An imported body in the part could not be read exactly: it is "
+                              "measured as it is here, in flat faces.\n\n")
+                : header;
         MassText wording = [=](const model::IdealMassProperties* measured, const QString& why) {
             if (measured == nullptr) {
-                return header +
+                return first +
                        (imported ? tr("Exact (integrated on its faces as they were imported):\n")
                                  : tr("Exact (integrated on its exact faces):\n")) +
                        why;
@@ -3947,7 +3956,7 @@ void MainWindow::onMassProperties() {
                 said = imported ? tr("Exact (integrated on its faces as they were imported):\n")
                                 : tr("Exact (integrated on its exact faces):\n");
             }
-            return header + said + measures(measured->properties) + QStringLiteral("\n\n") +
+            return first + said + measures(measured->properties) + QStringLiteral("\n\n") +
                    inertia(measured->properties, tr("exact"));
         };
         // On a worker by the faceted path's rule: always, or in Auto, for a
@@ -4375,9 +4384,9 @@ void MainWindow::onFeatureDoubleClicked(int featureIndex) {
 
     // Directions: kept, one of the six axis directions, or the way the face
     // or edge clicked on the part points. Points: their coordinates.
+    const topo::Solid* part = m_document->exactOrFacetedSolid();
     const std::optional<math::Vec3> clicked =
-        m_document->solid() ? clickedDirection(*m_document->solid(), m_viewport->modelSelection())
-                            : std::nullopt;
+        part != nullptr ? clickedDirection(*part, m_viewport->modelSelection()) : std::nullopt;
     const std::vector<std::pair<QString, math::Vec3>> axes = {
         {tr("+X"), math::Vec3::UnitX}, {tr("-X"), math::Vec3::UnitX * -1.0},
         {tr("+Y"), math::Vec3::UnitY}, {tr("-Y"), math::Vec3::UnitY * -1.0},
@@ -4422,7 +4431,7 @@ void MainWindow::onFeatureDoubleClicked(int featureIndex) {
     std::map<std::string, std::function<std::optional<std::string>()>> referenceFields;
     if (!references.empty()) {
         const std::vector<PlaneChoice> flat =
-            m_document->solid() ? planarFacesOf(*m_document->solid()) : std::vector<PlaneChoice>{};
+            part != nullptr ? planarFacesOf(*part) : std::vector<PlaneChoice>{};
         for (const auto& [name, value] : references) {
             QStringList names{
                 value.empty() ? tr("None") : tr("As it is, %1").arg(QString::fromStdString(value))};

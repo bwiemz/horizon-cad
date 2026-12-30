@@ -21,11 +21,11 @@ namespace hz::model::exact {
 
 /// The box around @p face, the bulge of its surface included, which its vertices' box leaves out
 /// (a cylinder's side has two vertices). It holds every point of the face, grown by its edges'
-/// tolerances where those are above the model's resolution. On a plane, cylinder, cone, sphere or
-/// torus bounded by lines, circles and ellipses it is the smallest such box; a B-spline surface
-/// is boxed by its control points, which stand off it a little, and a B-spline edge to a
-/// billionth of its size. A face with no exact surface is boxed by its vertices. Not valid for a
-/// face with no loop or a coordinate that is not finite.
+/// tolerances where those are above the model's resolution. It tells what may meet what, and may be
+/// a good deal larger than the face: a surface is boxed over all of the face's range in (u, v), and
+/// a B-spline one by its control points (ExactBounds.h has the size itself). A face with no exact
+/// surface is boxed by its vertices. Not valid for a face with no loop or a coordinate that is not
+/// finite.
 math::BoundingBox boundsOf(const topo::Face& face);
 
 /// The box around @p solid: its live faces' together. Not valid when one of them has none.

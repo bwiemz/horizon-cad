@@ -66,7 +66,8 @@ public:
     /// Reads each name a side of @p assembly's mates has kept from an older file
     /// (MateReference::named) as its component has it now, where that is resolved. One that is lost
     /// stays as it is, a former name still: it finds nothing, never another face or edge, and is
-    /// written as it was read (Ruling 52).
+    /// written as it was read (Ruling 52). A facet of a round face is the face. An angle to an axis
+    /// that points the other way now is what is left of half a turn.
     static void readFormerNames(AssemblyDocument& assembly);
 
     /// A component held where a drag puts it: grounded there.

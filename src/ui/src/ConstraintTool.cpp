@@ -161,6 +161,15 @@ cstr::GeometryRef ConstraintTool::detectFeature(const math::Vec2& worldPos) cons
                         bestRef = {entity->id(), cstr::FeatureType::Point, i};
                     }
                 }
+            } else {
+                const std::vector<math::Vec2> points = cstr::projectedPoints(*entity);
+                for (int i = 0; i < static_cast<int>(points.size()); ++i) {
+                    const double d = points[i].distanceTo(worldPos);
+                    if (d < bestDist) {
+                        bestDist = d;
+                        bestRef = {entity->id(), cstr::FeatureType::Point, i};
+                    }
+                }
             }
         }
 

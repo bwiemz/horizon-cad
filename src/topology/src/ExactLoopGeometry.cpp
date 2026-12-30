@@ -219,6 +219,9 @@ public:
         }
     }
 
+    /// Whether any two parts were near one another.
+    bool isFound() const { return !near_[0].all.empty(); }
+
     /// The parts of the first loop and of the second.
     std::array<NearParts, 2> take() { return std::move(near_); }
 
@@ -612,6 +615,56 @@ bool LoopIndex::crosses(LoopIndex& other, const UvTolerance& tolerance) {
     BesideSearch beside(*this, other, tolerance);
     return beside.crossesBeside(loop_, std::move(near[0])) ||
            beside.crossesBeside(other.loop_, std::move(near[1]));
+}
+
+Vec2 LoopIndex::at(double place) const {
+    const double whole = std::floor(place);
+    const LoopSegment& s = loop_[static_cast<std::size_t>(whole) % loop_.size()];
+    return s.at(s.t0 + (place - whole) * (s.t1 - s.t0));
+}
+
+std::optional<Vec2> LoopIndex::meets(LoopIndex& other, double near) {
+    if (!finite_ || !other.finite_) return std::nullopt;
+    if (other.loop_.size() < loop_.size()) return other.meets(*this, near);
+    const UvTolerance tolerance = [near](const Vec2&) { return near / kTouch; };
+    NearSearch search(loop_, other.loop_, tolerance);
+    for (std::size_t i = 0; i < loop_.size(); ++i) {
+        const bool isNear =
+            other.anyBeside(boxOfTouch(stretches_[i], tolerance), [&](std::size_t k) {
+                if (k < other.loop_.size()) search.add(i, stretches_[i], k, other.stretches_[k]);
+                return search.isFound();
+            });
+        if (isNear) return at(search.take()[0].all.front().from);
+    }
+    return std::nullopt;
+}
+
+std::optional<Vec2> LoopIndex::meetsItself(double near) {
+    if (!finite_) return std::nullopt;
+    const UvTolerance tolerance = [near](const Vec2&) { return near / kTouch; };
+    const std::size_t n = loop_.size();
+    NearSearch search(loop_, loop_, tolerance);
+    for (std::size_t i = 0; i < n; ++i) {
+        const bool isNear = anyBeside(boxOfTouch(stretches_[i], tolerance), [&](std::size_t k) {
+            const bool follows = k == i + 1 || (i == 0 && k + 1 == n);
+            if (k > i && k < n && !follows) search.add(i, stretches_[i], k, stretches_[k]);
+            return search.isFound();
+        });
+        if (isNear) return at(search.take()[0].all.front().from);
+    }
+    own_.reset();  // it may be another tolerance's
+    if (!selfIntersects(tolerance)) return std::nullopt;
+    // Chords that follow one another: they cross away from the corner between them.
+    const std::vector<LoopPart>& all = nearItself(tolerance).all;
+    const auto away = std::find_if(all.begin(), all.end(), [&](const LoopPart& part) {
+        const auto isCorner = [&](double place) {
+            const double corner = std::round(place);
+            const auto last = static_cast<std::size_t>(corner) + n - 1;
+            return place == corner && loop_[last % n].join > 0.0;
+        };
+        return !isCorner(part.from) && !isCorner(part.to);
+    });
+    return at((away != all.end() ? *away : all.front()).from);
 }
 
 void eachMeeting(const std::vector<UvExtent>& boxes,

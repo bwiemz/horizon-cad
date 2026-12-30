@@ -30,6 +30,7 @@
 #include "horizon/math/Constants.h"
 #include "horizon/modeling/DrawingDimension.h"
 #include "horizon/modeling/DrawingProjection.h"
+#include "horizon/modeling/DrawingView.h"
 #include "horizon/modeling/EdgeProjection.h"
 #include "horizon/modeling/ExactBlend.h"
 #include "horizon/modeling/MateGeometry.h"
@@ -76,16 +77,14 @@ void check(doc::Document& part) {
     ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
     const topo::Solid* exact = part.exactSolid();
     ASSERT_NE(exact, nullptr);
-    std::string error;
-    const auto sheet = DrawingDocumentIO::cutForSheet(*exact, 1.0, &error);
-    ASSERT_NE(sheet, nullptr) << error;
 
     // The kinds each edge is drawn as, over four views; and the display's lines.
     std::map<std::string, std::set<Kind>> drawn;
     for (const auto view : {model::StandardView::Isometric, model::StandardView::Front,
                             model::StandardView::Top, model::StandardView::Right}) {
-        for (const auto& e : model::DrawingProjection::project(
-                 *sheet, model::DrawingProjection::standardView(view))) {
+        const model::DrawingView lines = model::DrawingGenerator::makeView(*exact, view);
+        EXPECT_EQ(lines.problem, "");
+        for (const auto& e : lines.edges) {
             if (e.kind == Kind::Silhouette) continue;
             drawn[model::logicalEdge(e.sourceEdge.tag())].insert(e.kind);
         }
@@ -105,12 +104,8 @@ void check(doc::Document& part) {
         EXPECT_EQ(shown.count(tag), 1u);
 
         const auto* circle = dynamic_cast<const geo::CircleCurve*>(e.exactCurve.get());
-        const auto one =
-            std::find_if(sheet->edges().begin(), sheet->edges().end(),
-                         [&](const auto& c) { return model::logicalEdge(c.topoId.tag()) == tag; });
-        ASSERT_NE(one, sheet->edges().end());
         double radius = 0.0;
-        EXPECT_EQ(model::DrawingDimensioner::measureRadius(*sheet, one->topoId, radius),
+        EXPECT_EQ(model::DrawingDimensioner::measureRadius(*exact, e.topoId, radius),
                   circle != nullptr);
         const auto frame = model::MateGeometry::frameForEdge(*part.solid(), tag);
         if (circle != nullptr) {

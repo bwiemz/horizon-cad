@@ -20,6 +20,7 @@
 #include "horizon/drafting/DraftSpline.h"
 #include "horizon/drafting/DraftText.h"
 #include "horizon/drafting/Layer.h"
+#include "horizon/geometry/curves/NurbsCurve.h"
 #include "horizon/math/Constants.h"
 #include "horizon/math/MathUtils.h"
 
@@ -51,6 +52,69 @@ std::vector<math::Vec2> arcPoints(const math::Vec2& centre, double radius, doubl
     return points;
 }
 
+/// The arc of an ellipse about @p centre, @p x cos t + @p y sin t, from @p start through @p sweep,
+/// as cubics of a sixteenth of a turn at most, each within 7e-8 of the size of its arc.
+std::vector<math::Vec2> arcCubics(const math::Vec2& centre, const math::Vec2& x,
+                                  const math::Vec2& y, double start, double sweep) {
+    const int pieces = std::max(1, static_cast<int>(std::ceil(sweep / (math::kPi / 8) - 1e-9)));
+    const double step = sweep / pieces, reach = 4.0 / 3.0 * std::tan(step / 4);
+    std::vector<math::Vec2> points;
+    points.reserve(3 * static_cast<size_t>(pieces) + 1);
+    const auto at = [&](double c, double s) { return centre + x * c + y * s; };
+    points.push_back(at(std::cos(start), std::sin(start)));
+    for (int i = 0; i < pieces; ++i) {
+        const double a = start + step * i, b = start + step * (i + 1);
+        points.push_back(at(std::cos(a) - reach * std::sin(a), std::sin(a) + reach * std::cos(a)));
+        points.push_back(at(std::cos(b) + reach * std::sin(b), std::sin(b) - reach * std::cos(b)));
+        points.push_back(at(std::cos(b), std::sin(b)));
+    }
+    return points;
+}
+
+/// Adds @p curve, one span of a B-spline, to @p points as cubics from its start, each halved until
+/// it is within @p tolerance of the curve.
+void addCubics(const geo::NurbsCurve& curve, double from, double to, double tolerance, int halvings,
+               std::vector<math::Vec2>& points) {
+    const auto flat = [](const math::Vec3& v) { return math::Vec2(v.x, v.y); };
+    const double third = (to - from) / 3;
+    const math::Vec2 a = flat(curve.evaluate(from)), d = flat(curve.evaluate(to));
+    const math::Vec2 b = a + flat(curve.derivative(from)) * third;
+    const math::Vec2 c = d - flat(curve.derivative(to)) * third;
+    bool isNear = true;
+    for (const double t : {0.25, 0.5, 0.75}) {
+        const double s = 1 - t;
+        const math::Vec2 p =
+            a * (s * s * s) + b * (3 * s * s * t) + c * (3 * s * t * t) + d * (t * t * t);
+        isNear = isNear && p.distanceTo(flat(curve.evaluate(from + (to - from) * t))) <= tolerance;
+    }
+    if (isNear || halvings == 0) {
+        points.insert(points.end(), {b, c, d});
+        return;
+    }
+    const double middle = (from + to) / 2;
+    addCubics(curve, from, middle, tolerance, halvings - 1, points);
+    addCubics(curve, middle, to, tolerance, halvings - 1, points);
+}
+
+/// @p spline as cubics; none where it is drawn as lines.
+std::vector<math::Vec2> splineCubics(const DraftSpline& spline) {
+    const auto curve = spline.curve();
+    if (!curve) return {};
+    math::BoundingBox box;
+    for (const auto& p : curve->controlPoints()) box.expand(p);
+    const double tolerance = 1e-7 * box.size().length();
+    const std::vector<double>& knots = curve->knots();
+    const math::Vec3 start = curve->evaluate(curve->tMin());
+    std::vector<math::Vec2> points = {{start.x, start.y}};
+    for (size_t i = static_cast<size_t>(curve->degree()); i < curve->controlPoints().size(); ++i) {
+        if (!(knots[i] < knots[i + 1])) continue;
+        // Cut out, for its own way at each end: it may turn at a knot.
+        const geo::NurbsCurve span = curve->segment(knots[i], knots[i + 1]);
+        addCubics(span, span.tMin(), span.tMax(), tolerance, 12, points);
+    }
+    return points;
+}
+
 class Builder {
 public:
     Builder(const LayerManager& layers, const DimensionStyle& dims, PlotScene& out)
@@ -68,16 +132,23 @@ public:
         } else if (const auto* line = dynamic_cast<const DraftLine*>(&e)) {
             stroke({line->start(), line->end()}, false, s);
         } else if (const auto* circle = dynamic_cast<const DraftCircle*>(&e)) {
-            stroke(arcPoints(circle->center(), circle->radius(), 0.0, math::kTwoPi, false), true,
-                   s);
+            stroke(arcPoints(circle->center(), circle->radius(), 0.0, math::kTwoPi, false), true, s,
+                   arcCubics(circle->center(), {circle->radius(), 0}, {0, circle->radius()}, 0.0,
+                             math::kTwoPi));
         } else if (const auto* arc = dynamic_cast<const DraftArc*>(&e)) {
             stroke(
                 arcPoints(arc->center(), arc->radius(), arc->startAngle(), arc->sweepAngle(), true),
-                false, s);
+                false, s,
+                arcCubics(arc->center(), {arc->radius(), 0}, {0, arc->radius()}, arc->startAngle(),
+                          arc->sweepAngle()));
         } else if (const auto* ellipse = dynamic_cast<const DraftEllipse*>(&e)) {
-            stroke(ellipse->evaluate(360), false, s);
+            const math::Vec2 way(std::cos(ellipse->rotation()), std::sin(ellipse->rotation()));
+            stroke(ellipse->evaluate(360), false, s,
+                   arcCubics(ellipse->center(), way * ellipse->semiMajor(),
+                             way.perpendicular() * ellipse->semiMinor(), ellipse->start(),
+                             ellipse->sweep()));
         } else if (const auto* spline = dynamic_cast<const DraftSpline*>(&e)) {
-            stroke(spline->evaluate(32), false, s);
+            stroke(spline->evaluate(32), false, s, splineCubics(*spline));
         } else if (const auto* polyline = dynamic_cast<const DraftPolyline*>(&e)) {
             stroke(polyline->points(), polyline->closed(), s);
         } else if (const auto* rect = dynamic_cast<const DraftRectangle*>(&e)) {
@@ -115,6 +186,7 @@ public:
         }
         for (size_t i = firstStroke; i < m_out.strokes.size(); ++i) {
             for (auto& point : m_out.strokes[i].points) point = ref.transformPoint(point);
+            for (auto& point : m_out.strokes[i].cubics) point = ref.transformPoint(point);
         }
         for (size_t i = firstText; i < m_out.texts.size(); ++i) place(ref, m_out.texts[i]);
     }
@@ -159,9 +231,11 @@ private:
         text.rotation = math::normalizeAngle(text.rotation);
     }
 
-    void stroke(std::vector<math::Vec2> points, bool closed, const Style& s) {
+    void stroke(std::vector<math::Vec2> points, bool closed, const Style& s,
+                std::vector<math::Vec2> cubics = {}) {
         if (points.size() < 2) return;
-        m_out.strokes.push_back({std::move(points), closed, s.color, s.width, s.lineType});
+        m_out.strokes.push_back(
+            {std::move(points), closed, s.color, s.width, s.lineType, std::move(cubics)});
     }
 
     void segments(const std::vector<std::pair<math::Vec2, math::Vec2>>& lines, const Style& s) {

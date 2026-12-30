@@ -21,6 +21,11 @@ namespace hz::topo {
 /// pass the same count.
 inline constexpr int kLoopSamples = 17;
 
+/// How many tell all of @p ring's course on @p surface: kLoopSamples, but fewer where all of it is
+/// straight and on a plane. Its chords are the pcurves themselves there, however many there are,
+/// and nothing is unwrapped, so no caller can come to disagree.
+int loopSamplesFor(const std::vector<const HalfEdge*>& ring, const geo::Surface& surface);
+
 /// The parameter of sample @p i of @p samples along @p h's pcurve: pcurveStart at i = 0,
 /// pcurveEnd at i = samples - 1 (either way round), evenly between. Every caller that must agree
 /// with the unwrapping (the validator's checks, the mesher's layout) samples through this one

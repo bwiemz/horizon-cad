@@ -508,6 +508,7 @@ std::unique_ptr<topo::Solid> flatCopy(const topo::Solid& exact) {
         Face* f = solid->allocFace();
         f->topoId = face.topoId;
         f->alsoNamed = face.alsoNamed;
+        f->analyticSurface = face.analyticSurface;
         faceOf[face.id] = faces.size();
         faces.emplace_back(&face, f);
         outline.clear();
@@ -567,6 +568,7 @@ std::unique_ptr<topo::Solid> flatCopy(const topo::Solid& exact) {
                     e->curve = std::make_shared<geo::NurbsCurve>(
                         std::vector<Vec3>{he->origin->point, he->next->origin->point},
                         std::vector<double>{1.0, 1.0}, std::vector<double>{0.0, 0.0, 1.0, 1.0}, 1);
+                    e->analyticCurve = h->edge->analyticCurve;
                     he->edge = e;
                     he->twin = twin;
                     twin->twin = he;

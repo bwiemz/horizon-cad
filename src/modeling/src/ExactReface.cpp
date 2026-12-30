@@ -18,6 +18,7 @@
 #include "exactboolean/Probe.h"
 #include "exactboolean/Work.h"
 #include "horizon/modeling/BooleanOp.h"
+#include "horizon/modeling/FlatFaces.h"
 #include "horizon/modeling/Naming.h"
 #include "horizon/topology/ExactTolerance.h"
 #include "horizon/topology/ExactValidator.h"
@@ -162,11 +163,14 @@ RefaceResult shell(const topo::Solid& part, double thickness,
     if (open.empty()) return refused("a shell needs a face to open");
     RefaceResult result;
     try {
-        auto there =
-            runAtOrigin<RefaceResult>(part, [&](const topo::Solid& near, const math::Vec3&) {
-                return shelled(near, thickness, open, feature);
-            });
-        result = there ? std::move(*there) : shelled(part, thickness, open, feature);
+        const auto made = [&](const topo::Solid& of) {
+            RefaceResult one = shelled(of, thickness, open, feature);
+            for (const auto& body : one.bodies) keepRounds(*body, {&of});
+            return one;
+        };
+        auto there = runAtOrigin<RefaceResult>(
+            part, [&](const topo::Solid& near, const math::Vec3&) { return made(near); });
+        result = there ? std::move(*there) : made(part);
     } catch (const Refusal& refusal) {
         result = refused(refusal.why);
     } catch (const std::exception& e) {

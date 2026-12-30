@@ -117,11 +117,22 @@ std::string SvgExport::toString(const draft::PlotScene& scene, const draft::Plot
     svg += "<rect width=\"" + w + "\" height=\"" + h + "\" fill=\"white\"/>\n";
     svg += "<g fill=\"none\" stroke-linejoin=\"round\">\n";
     for (const auto& stroke : scene.strokes) {
-        svg += stroke.closed ? "<polygon points=\"" : "<polyline points=\"";
-        for (size_t i = 0; i < stroke.points.size(); ++i) {
-            const math::Vec2 p = t.toPaper(stroke.points[i]);
-            if (i > 0) svg += ' ';
-            svg += num(p.x) + "," + num(p.y);
+        const auto place = [&t](const math::Vec2& world) {
+            const math::Vec2 p = t.toPaper(world);
+            return num(p.x) + "," + num(p.y);
+        };
+        if (!stroke.cubics.empty()) {
+            svg += "<path d=\"M" + place(stroke.cubics.front());
+            for (size_t i = 1; i < stroke.cubics.size(); ++i) {
+                svg += (i % 3 == 1 ? " C" : " ") + place(stroke.cubics[i]);
+            }
+            if (stroke.closed) svg += " Z";
+        } else {
+            svg += stroke.closed ? "<polygon points=\"" : "<polyline points=\"";
+            for (size_t i = 0; i < stroke.points.size(); ++i) {
+                if (i > 0) svg += ' ';
+                svg += place(stroke.points[i]);
+            }
         }
         svg += "\" stroke=\"" + colour(draft::plotColor(stroke.color, layout.monochrome)) +
                "\" stroke-width=\"" + num(draft::plotWeightMm(stroke.width)) + "\"";

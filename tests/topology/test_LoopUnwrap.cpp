@@ -15,6 +15,7 @@
 
 #include "horizon/geometry/Frame.h"
 #include "horizon/geometry/curves/Line2D.h"
+#include "horizon/geometry/curves/Nurbs2D.h"
 #include "horizon/geometry/surfaces/AnalyticSurfaces.h"
 #include "horizon/math/Vec2.h"
 #include "horizon/topology/HalfEdge.h"
@@ -228,6 +229,37 @@ topo::LoopPolygon through(const std::vector<Vec2>& corners) {
         side.b = corners[(k + 1) % corners.size()];
     }
     return loop;
+}
+
+// A loop of straight courses on a plane is its own chords, so fewer of them say all of it. Not on
+// a round surface, where a chord is not the course's own in space, nor for one that has a curve.
+TEST(LoopUnwrap, AStraightLoopOnAPlaneTakesFewerChords) {
+    const geo::Plane plane(geo::Frame{});
+    const geo::Cylinder cylinder(geo::Frame{}, 2.0);
+    const std::vector<Vec2> corners = {{0.0, 0.0}, {3.0, 0.5}, {2.5, 2.0}, {1.0, 1.0}, {0.2, 2.5}};
+    double twice = 0.0;
+    Laid loop;
+    for (std::size_t k = 0; k < corners.size(); ++k) {
+        const Vec2& to = corners[(k + 1) % corners.size()];
+        loop.add(corners[k], to, 0);
+        twice += corners[k].cross(to);
+    }
+    EXPECT_EQ(topo::loopSamplesFor(loop.ring, cylinder), topo::kLoopSamples);
+    const int few = topo::loopSamplesFor(loop.ring, plane);
+    EXPECT_GE(few, 3);
+    EXPECT_LT(few, topo::kLoopSamples);
+    const std::vector<double> allowances(loop.ring.size(), 1e-7);
+    for (const int samples : {few, topo::kLoopSamples}) {
+        topo::LoopPolygon chain;
+        ASSERT_TRUE(topo::unwrapLoop(loop.ring, samples, plane, 0.0, 0.0, allowances, chain));
+        EXPECT_EQ(chain.size(), loop.ring.size() * static_cast<std::size_t>(samples - 1));
+        EXPECT_NEAR(topo::signedArea(chain), 0.5 * twice, 1e-12);
+        EXPECT_EQ(topo::loopTurn(chain, 0.0, 0.0), 1);
+    }
+    loop.edges.front()->pcurve = std::make_shared<geo::Nurbs2D>(
+        std::vector<Vec2>{corners[0], {1.5, -1.0}, corners[1]}, std::vector<double>{1.0, 1.0, 1.0},
+        std::vector<double>{0.0, 0.0, 0.0, 1.0, 1.0, 1.0}, 2);
+    EXPECT_EQ(topo::loopSamplesFor(loop.ring, plane), topo::kLoopSamples);
 }
 
 // Which way a loop runs is its area's sign, and that of a sliver, rounding's, says nothing: a

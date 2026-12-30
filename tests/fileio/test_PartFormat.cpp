@@ -17,7 +17,9 @@
 #include "horizon/document/Sketch.h"
 #include "horizon/drafting/DraftArc.h"
 #include "horizon/drafting/DraftCircle.h"
+#include "horizon/drafting/DraftEllipse.h"
 #include "horizon/drafting/DraftLine.h"
+#include "horizon/drafting/DraftSpline.h"
 #include "horizon/drafting/SketchPlane.h"
 #include "horizon/fileio/ImportReport.h"
 #include "horizon/fileio/NativeFormat.h"
@@ -137,6 +139,72 @@ TEST(PartFormatTest, RevolveRoundTripPreservesAxis) {
     ASSERT_NE(rev->sketch(), nullptr);
     EXPECT_EQ(rev->sketch()->name(), "RevProfile");
 
+    std::remove(path.c_str());
+}
+
+// Ellipses and splines in a profile, with corners and without, come back as what they made, and
+// what was picked of it is found again.
+TEST(PartFormatTest, ProfilesOfEllipsesAndSplinesRoundTrip) {
+    using hz::draft::DraftEllipse;
+    using hz::draft::DraftSpline;
+    Document original;
+    original.setType(DocumentType::Part);
+    auto plate = makeRectSketch(100.0, 60.0);
+    const auto oval = std::make_shared<DraftEllipse>(Vec2(25, 30), 15.0, 8.0, 0.3);
+    plate->addEntity(oval);
+    const auto cam = std::make_shared<DraftSpline>(
+        std::vector<Vec2>{{85, 30}, {80, 40}, {70, 38}, {60, 45}, {55, 25}, {70, 15}}, true);
+    plate->addEntity(cam);
+    const Vec2 tip(70, 50);  // a corner of the next one
+    const auto drop =
+        DraftSpline::onKnots({tip, {90, 58}, {50, 58}, tip}, {}, 3, {0, 0, 0, 0, 1, 1, 1, 1});
+    ASSERT_TRUE(drop);
+    plate->addEntity(drop);
+    original.addSketch(plate);
+    auto extrude = std::make_unique<ExtrudeFeature>(plate, Vec3(0, 0, 1), 10.0);
+    extrude->restoreFeatureID("extrude_1");
+    original.featureTree().addFeature(std::move(extrude));
+    auto dome = std::make_shared<Sketch>();
+    const auto half = std::make_shared<DraftEllipse>(Vec2(120, 30), 12.0, 7.0);
+    half->setPart(0.0, hz::math::kPi);
+    dome->addEntity(half);
+    dome->addEntity(std::make_shared<hz::draft::DraftLine>(half->endPoint(), half->startPoint()));
+    original.addSketch(dome);
+    original.featureTree().addFeature(
+        std::make_unique<RevolveFeature>(dome, Vec3(0, 30, 0), Vec3(1, 0, 0), 2.0 * hz::math::kPi));
+    ASSERT_TRUE(original.rebuildModel()) << original.lastBuildMessage();
+    const std::string rim =
+        "edge:extrude_1/cap_top|extrude_1~hole0/side:e" + std::to_string(oval->id());
+    original.featureTree().addFeature(std::make_unique<FilletFeature>(
+        std::vector<hz::topo::TopologyID>{hz::topo::TopologyID::fromTag(rim)}, 1.0));
+    ASSERT_TRUE(original.rebuildModel()) << original.lastBuildMessage();
+
+    const auto namesOf = [](const Document& of) {
+        std::set<std::string> names;
+        for (const auto& face : of.exactSolid()->faces()) names.insert(face.topoId.tag());
+        return names;
+    };
+    const auto volumeOf = [](const Document& of) {
+        return hz::model::MassPropertiesCalculator::compute(*of.exactSolid()).volume;
+    };
+    ASSERT_NE(original.exactSolid(), nullptr);
+    const std::set<std::string> names = namesOf(original);
+    const auto sideOf = [](int hole, const auto& entity) {
+        return "extrude_1~hole" + std::to_string(hole) + "/side:e" + std::to_string(entity->id());
+    };
+    for (const std::string& side :
+         {sideOf(0, oval), sideOf(1, cam), sideOf(2, drop) + ".0", sideOf(2, drop) + ".1"}) {
+        EXPECT_EQ(names.count(side), 1u) << side;
+    }
+
+    const std::string path = tempPath("hz_test_part_free_profiles.hzpart");
+    ASSERT_TRUE(NativeFormat::save(path, original));
+    Document loaded;
+    ASSERT_TRUE(NativeFormat::load(path, loaded));
+    ASSERT_TRUE(loaded.rebuildModel()) << loaded.lastBuildMessage();
+    ASSERT_NE(loaded.exactSolid(), nullptr);
+    EXPECT_EQ(namesOf(loaded), names);
+    EXPECT_NEAR(volumeOf(loaded), volumeOf(original), 1e-9 * volumeOf(original));
     std::remove(path.c_str());
 }
 
@@ -1375,16 +1443,18 @@ std::shared_ptr<const hz::topo::Solid> savedAndOpened(std::unique_ptr<hz::topo::
 
 }  // namespace
 
-// A box whose corner stands 0.2 off its faces' planes, as a Creo part's did: no exact form holds
-// it (the gate leaves it out of a STEP import), yet a part that holds it as its imported body
-// opens, its body kept as master kept it, carriers and no exact fields, and the report says so.
+// A box whose corner stands 0.15 off its faces' planes, as a Creo part's did: no exact form holds
+// it (a STEP import has it in flat faces), and a part that holds it as its imported body opens with
+// it kept as master kept it, carriers and no exact fields, and the report says so.
 TEST(PartFormat, AnOldImportedBodyThatCannotBeExactStillOpens) {
     auto box = hz::model::PrimitiveFactory::makeBox(7.0, 11.0, 13.0);
     std::string text = hz::io::StepFormat::toString({box.get()});
     const std::string corner = "(7.,11.,13.)";
     ASSERT_NE(text.find(corner), std::string::npos);
-    text.replace(text.find(corner), corner.size(), "(7.,11.,13.2)");
-    EXPECT_TRUE(hz::io::StepFormat::fromString(text).empty()) << "a STEP import leaves it out";
+    text.replace(text.find(corner), corner.size(), "(7.,11.,13.15)");
+    const auto flat = hz::io::StepFormat::fromString(text);
+    ASSERT_EQ(flat.size(), 1u) << hz::io::StepFormat::lastError();
+    EXPECT_FALSE(hz::topo::hasExactFaces(*flat[0])) << "as the file has it: the part makes them";
     hz::io::StepReadOptions keep;
     keep.keepWhenNotExact = true;
     auto read = hz::io::StepFormat::fromString(text, nullptr, nullptr, keep);

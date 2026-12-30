@@ -35,6 +35,13 @@ struct GeometryRef {
     bool isValid() const { return entityId != 0; }
 };
 
+/// The places a constraint can hold on to of @p entity where it is an ellipse or a spline that an
+/// edge of the part is projected as (draft::DraftEntity::sourceEdge): the ellipse's centre and,
+/// where it is a part of one, its start and its end, as an arc's are numbered; the spline's ends,
+/// as a line's are. They are where the part puts them, and no solving moves them. None for any
+/// other entity.
+std::vector<math::Vec2> projectedPoints(const draft::DraftEntity& entity);
+
 /// The world-space position of a Point feature on an entity, or nothing when
 /// the ref does not fit it (another kind of entity, an index out of range).
 std::optional<math::Vec2> pointOf(const GeometryRef& ref, const draft::DraftEntity& entity);

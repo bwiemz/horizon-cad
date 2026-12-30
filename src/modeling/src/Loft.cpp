@@ -95,7 +95,8 @@ std::unique_ptr<topo::Solid> Loft::execute(const std::vector<LoftSection>& secti
         auto validation = ProfileValidator::validate(section.profile);
         if (!validation.isClosed) return fail(which + ": " + validation.errorMessage);
 
-        ringstack::SampledProfile sampled = ringstack::sampleProfile(validation.orderedEdges, 1e-6);
+        ringstack::SampledProfile sampled =
+            ringstack::sampleProfile(validation.orderedEdges, validation.joinedWithin);
         std::vector<Vec2> verts2D = sampled.vertices;
         if (k == 0) {
             firstSampled = std::move(sampled);

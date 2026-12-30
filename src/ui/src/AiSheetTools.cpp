@@ -190,22 +190,6 @@ json describe(const DrawingWorkbench& drawings, const doc::Document& sheet) {
     return out;
 }
 
-/// Whether the curve named @p name closes on itself: every end of its chords
-/// shared (a whole circle, not an arc).
-bool closedCurve(const topo::Solid& solid, const std::string& name) {
-    std::map<const topo::Vertex*, int> ends;
-    for (const topo::Edge& e : solid.edges()) {
-        if (model::logicalEdge(e.topoId.tag()) != name || e.halfEdge == nullptr ||
-            e.halfEdge->twin == nullptr) {
-            continue;
-        }
-        ++ends[e.halfEdge->origin];
-        ++ends[e.halfEdge->twin->origin];
-    }
-    return !ends.empty() && std::all_of(ends.begin(), ends.end(),
-                                        [](const auto& end) { return end.second % 2 == 0; });
-}
-
 json edgesOf(DrawingWorkbench& drawings, doc::Document& sheet, int index, std::string* error) {
     const model::Drawing* drawn = drawings.drawnViews(&sheet);
     if (drawn == nullptr) {
@@ -216,17 +200,16 @@ json edgesOf(DrawingWorkbench& drawings, doc::Document& sheet, int index, std::s
         *error = "the sheet has no view " + std::to_string(index) + " (get_sheet_info lists them)";
         return nullptr;
     }
-    const topo::Solid* solid = drawings.solidOf(sheet, error);
-    if (solid == nullptr) return nullptr;
+    const model::DrawnBodies* bodies = drawings.bodiesOn(sheet, error);
+    if (bodies == nullptr) return nullptr;
     const std::vector<io::HoleNote>* holes = drawings.holesOf(sheet, error);
     if (holes == nullptr) return nullptr;
     const model::DrawingView& view = drawn->views[static_cast<std::size_t>(index)];
 
-    // Each model edge once, by its name: a curve is many chords of one name.
+    // Each model edge once, by its name: it may be drawn in several lines.
     struct Seen {
         bool visible = false;
         math::Vec2 at;
-        topo::TopologyID id;
     };
     std::vector<std::string> order;
     std::map<std::string, Seen> seen;
@@ -236,10 +219,7 @@ json edgesOf(DrawingWorkbench& drawings, doc::Document& sheet, int index, std::s
         auto [it, added] = seen.try_emplace(name);
         if (added) {
             order.push_back(name);
-            const math::Vec2 a = view.toSheet(e.a);
-            const math::Vec2 b = view.toSheet(e.b);
-            it->second.at = {(a.x + b.x) / 2.0, (a.y + b.y) / 2.0};
-            it->second.id = e.sourceEdge;
+            it->second.at = view.toSheet(e.at(0.5));
         }
         if (e.visibility == model::ProjectedEdge::Visibility::Visible) it->second.visible = true;
     }
@@ -266,21 +246,25 @@ json edgesOf(DrawingWorkbench& drawings, doc::Document& sheet, int index, std::s
                 if (d.edge == model::withoutPiece(name)) edge["datum"] = d.label;
             }
         }
-        double measured = 0.0;
-        if (model::DrawingDimensioner::measureRadius(*solid, s.id, measured)) {
-            if (closedCurve(*solid, name)) {
+        using Size = io::DrawingDocumentIO::EdgeSize;
+        const Size measured = io::DrawingDocumentIO::sizeOf(view, *bodies, name);
+        switch (measured.kind) {
+            case Size::Kind::Circle:
                 edge["is"] = "circle";
-                edge["diameter_mm"] = round1(2.0 * measured);
-            } else {
+                edge["diameter_mm"] = round1(2.0 * measured.size);
+                break;
+            case Size::Kind::Arc:
                 edge["is"] = "arc";
-                edge["radius_mm"] = round1(measured);
-            }
-        } else if (model::DrawingDimensioner::isStraight(*solid, name) &&
-                   model::DrawingDimensioner::measureEdge(*solid, s.id, measured)) {
-            edge["is"] = "straight";
-            edge["length_mm"] = round1(measured);
-        } else {
-            edge["is"] = "curve";  // no one number says how large it is
+                edge["radius_mm"] = round1(measured.size);
+                break;
+            case Size::Kind::Straight:
+                edge["is"] = "straight";
+                edge["length_mm"] = round1(measured.size);
+                break;
+            case Size::Kind::Curve:
+            case Size::Kind::None:
+                edge["is"] = "curve";  // no one number says how large it is
+                break;
         }
         edges.push_back(std::move(edge));
     }

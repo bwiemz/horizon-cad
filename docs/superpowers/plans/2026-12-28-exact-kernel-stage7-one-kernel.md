@@ -312,49 +312,52 @@ std::unique_ptr<topo::Solid> sweep(const std::vector<std::shared_ptr<draft::Draf
 
 ### Task 9: A part's edges in a view
 
-**Files:** `DrawingProjection.{h,cpp}`, a new `Outline.{h,cpp}`.
+**Files:** new: `Outline.{h,cpp}`, `OutlineSpline.cpp` and `OutlineFit.{h,cpp}` in `geometry/surfaces`, `exactview/Flat.{h,cpp}` and `exactview/Curves.{h,cpp}` in `modeling`. `DrawingProjection` takes them up in Task 10.
 
-- [ ] Failing tests: each kind of edge and of outline against its formula; a view of the plate has 12 lines, 80 circles and their outlines, and not 3,128 pieces.
-- [ ] A projected edge is one curve: a line, an arc, an ellipse's arc or a B-spline. All of them project exactly.
-- [ ] *Outlines,* where a round face turns away: closed forms for cylinders, cones, balls and rings, and a traced curve for B-splines, fitted like any other.
-- [ ] Commit: `feat(modeling): exact edges and outlines in a view`.
+- [x] Failing tests: each kind of edge and of outline against its formula; a view of the plate has 12 lines, 80 circles and their outlines, and not 3,128 pieces.
+- [x] A projected edge is one curve: a line, an arc, an ellipse's arc or a B-spline. All of them project exactly.
+- [x] *Outlines,* where a round face turns away: closed forms for cylinders, cones, balls and rings, and a traced curve for B-splines, fitted like any other.
+- [x] What is beside each curve, which Task 10 asks for, is checked by a line of sight just beside it: 120 random parts, and every sweep and loft of the catalogue from three sides.
+- [x] Commit: `feat(modeling): exact edges and outlines in a view`.
 
 ### Task 10: Hidden lines and sections
 
-- [ ] Failing tests: parts whose hidden stretches are known by formula; 500 random parts against a fine picture of the same view.
-- [ ] An edge changes from seen to hidden only where it passes behind an outline or another edge, or goes through a face. Divide it there, and test each stretch once with a line of sight to the exact faces.
-- [ ] A section is the part cut by an exact Boolean at the plane, its outline the new face's loops, its hatching clipped to them.
-- [ ] Budgets: the plate's three views in 75 ms at any scale. Today, with the cut, they take 185 ms at 1:1 and 965 ms at 10:1.
-- [ ] Commit: `feat(modeling): exact hidden lines and sections`.
+**Files:** new: `exactview/Hidden.{h,cpp}`, `exactview/Close.{h,cpp}` and `ExactDrawing.{h,cpp}` in `modeling`. The old projection goes in Task 11, with its last reader.
+
+- [x] Failing tests: parts whose hidden stretches are known by formula; 500 random parts against a fine picture of the same view.
+- [x] An edge changes from seen to hidden only where it passes behind an outline or another edge, or goes through a face. Divide it there, and test each stretch once with a line of sight to the exact faces.
+- [x] A section is the part cut by an exact Boolean at the plane, its outline the new face's loops, its hatching clipped to them.
+- [x] Budgets: the plate's three views in 75 ms at any scale. With the cut, they took 185 ms at 1:1 and 965 ms at 10:1. They take 30 ms now, and a section of it 13 to 20 ms.
+- [x] Commit: `feat(modeling): exact hidden lines and sections`.
 
 ### Task 11: Sheets
 
 **Files:** `DrawingView`, `DrawingWorkbench.cpp`, `DrawingExport.cpp`, `DrawingDocumentIO.cpp`, `AssemblySheet.cpp`, the PDF and SVG writers.
 
-- [ ] Failing tests: a DXF of the plate has 40 circles in its top view; a radius dimension reads the circle; a dimension on a cylinder's outline follows a change of scale and of radius.
-- [ ] Views keep curves. DXF writes `LINE`, `ARC`, `CIRCLE`, `ELLIPSE` and `SPLINE`; PDF and SVG draw them as curves. Nothing is cut for a sheet's scale any more, so a change of scale does no work.
-- [ ] Old sheets: a dimension on a numbered line of a face (`<face>/line:<n>/of:<m>…`, `<face>/seam:<n>`) goes to the outline that lies where the number says. Where none does, it is reported, as today.
-- [ ] A sheet of an assembly draws its components' exact parts.
-- [ ] Commit: `feat(fileio): sheets drawn from the exact part`.
+- [x] Failing tests: a DXF of the plate has 40 circles in its top view; a radius dimension reads the circle; a dimension on a cylinder's outline follows a change of scale and of radius.
+- [x] Views keep curves. DXF writes `LINE`, `ARC`, `CIRCLE`, `ELLIPSE` and `SPLINE`; PDF and SVG draw them as curves. Nothing is cut for a sheet's scale any more, so a change of scale does no work.
+- [x] Old sheets: a dimension on a numbered line of a face (`<face>/line:<n>/of:<m>…`, `<face>/seam:<n>`) goes to the outline that lies where the number says. Where none does, it is reported, as today.
+- [x] A sheet of an assembly draws its components' exact parts.
+- [x] Commit: `feat(fileio): sheets drawn from the exact part`.
 
 ### Task 12: Picks, mates, sketches on faces
 
 **Files:** `ModelPicks.cpp`, `ViewportWidget.cpp`, `MateGeometry.cpp`, `FacePlane.cpp`, `EdgeProjection.cpp`, `Measure.cpp`, `PartCommands.cpp`, `ScriptContext.cpp`, the AI's query and model tools.
 
-- [ ] Failing tests, for each: a round face, a fitted one and one with a hole.
-- [ ] A pick, a highlight, a mate and a list of faces read the exact part. A cylinder is one face to all of them, with its true axis and radius.
-- [ ] An edge projected into a sketch is an arc, an ellipse or a spline, and not a polyline. Sketches that hold polylines from before keep them until they are projected again.
-- [ ] Commit: `feat(ui): picks, mates and sketches read the exact part`.
+- [x] Failing tests, for each: a round face, a fitted one and one with a hole.
+- [x] A pick, a highlight, a mate and a list of faces read the exact part. A cylinder is one face to all of them, with its true axis and radius.
+- [x] An edge projected into a sketch is an arc, an ellipse or a spline, and not a polyline. Sketches that hold polylines from before keep them until they are projected again.
+- [x] Commit: `feat(ui): picks, mates and sketches read the exact part`.
 
 ### Task 13: Flat bodies, the other readers, and part 2's gate
 
-- [ ] Failing tests: a STEP file with one face that cannot be read exactly; interference, mass, a pattern and an export of it.
-- [ ] Such an import becomes a body of exact flat faces, one for each facet, with today's names so that references hold. A facet whose corners are not in one plane is divided into triangles. The report says which face it was, and why.
-- [ ] Interference, mass properties, the simulation's mesher and assembly exports read the exact part only.
-- [ ] Budgets: a cut in 4,000 flat faces 250 ms.
-- [ ] A search for anything that still asks for facets finds the build alone.
-- [ ] Second readers over Tasks 9 to 13.
-- [ ] Commit: `feat(fileio): every import has exact faces`.
+- [x] Failing tests: a STEP file with one face that cannot be read exactly; interference, mass, a pattern and an export of it.
+- [x] Such an import becomes a body of exact flat faces, one for each facet, with today's names so that references hold. A facet whose corners are not in one plane is divided into triangles. The report says which face it was, and why.
+- [x] Interference, mass properties, the simulation's mesher and assembly exports read the exact part only.
+- [x] Budgets: a cut in 4,000 flat faces 250 ms. It took 345: each straight edge on a plane was read as 16 chords, by the Boolean and by the validator after it, where a few are all of it. It takes 230, and a side taken off the same body 170.
+- [x] A search for anything that still asks for facets finds the build alone.
+- [x] Second readers over Tasks 9 to 13 (rulings 34 to 36).
+- [x] Commit: `feat(fileio): every import has exact faces`.
 
 ---
 
@@ -445,3 +448,45 @@ The first four change what a user sees, or what an old file means. The owner agr
 14. **The volume of a face a millionth of its part across,** which the gate's random parts found. Where a rounded edge is all but flat, its rounding is so thin that the points of its surface, true to a unit in their last place, leave its area uncertain in the tenth digit. Each line across it was cut finer and finer for the twelfth, until the face had spent all it may, and the part had no volume. A line is now taken as far as that rounding allows. What is left is said in the estimate, as it was: 4,700 other volumes are as they were to 4e-15, and take 40% less time.
 
     *The check of the blends,* too, was wrong of one kind of face, and not the kernel: where a bevel goes over to the next wall at a corner at which both of its walls change, it was held against one new wall, and not both.
+15. **What counts as an outline** (Task 9). A face may be seen edge on along a stretch, and beyond that look away: nothing changes there for the viewer, so it has no outline there. Only a line with the face in view on one side is one. An outline that runs along an edge is that edge, and one along the line that cuts a round face open is one, though a B-spline has it at both its ends. A span no wider than a hair, as where the box round a face ends just past a knot, has no say in where a surface turns: it had added false outlines to rods along splines and to those cut at a slant.
+16. **Lines over one another** (Task 10). A drawing puts one line where several lie: the nearest that is seen, and the others are marked, not left out, so that a dimension on one of them still finds it. Along a round part's axis all of its rims and cuts lie on one circle, and many of these are fitted curves that run along it to a fraction of the tolerance. Whether such a pair crosses or runs together cannot be told from the curves alone, and one section in thirty of parts on a grid was refused for it. Where the two are that close, every place is now taken where they come within a few tolerances of each other. A place too many costs a line of sight and changes nothing. In 5,342 views of such parts none is refused.
+17. **What a section cuts** (Task 10). It cuts a body where that goes on both before the plane and behind it. A face that lies in the plane is not cut, though the Boolean may join it to what is: a step in the part level with the cut keeps its own outline and is not hatched. Hidden lines are left out of a section, as drawings do. Where the Boolean refuses a cut, the section says so and has no lines. That happened in one of 607 sections through the faces, axes and corners of parts on a grid.
+18. **What the pictures showed** (Task 10). 4,210 random parts were held against meshes of the same view, up to 400 times finer where the two did not agree. A line of sight taken where an edge starts just as its own face turns away had called it hidden, and another sheet of the same face had been taken for the edge's own. Both are kept as tests. What disagreed after that was the picture: something lies in front by less than a mesh can tell, or touches the line, which an exact line of sight confirms.
+19. **What a sheet keeps of an outline** (Task 11). An outline is no edge of the part, so its size comes from the view. Each line of a straight one says how far apart the ends of all of it are in space, whatever of it is hidden, cropped by a detail or seen aslant. A round one is a circle of the view. Dimensions state that size, and an edge's own length, where they stated the length drawn on the sheet. An outline is numbered by its place among all that its surface has, not among those that are left in the face: a second reader cut off the side of a cylinder that a length and a datum were on, and both moved to the other side, 25 for 40, with nothing said.
+20. **Old numbered lines** (Task 11). `<face>/line:<n>/of:<m>/at:<step>` says how finely the part was cut, so the part is cut so once more to see where that line lay, and the outline of the same face that runs along it, to within 2 % of the face's size, takes the dimension. A line with another count, or a face that turns elsewhere now, gives nothing, and the dimension is reported. The names in the tests are what the code before this drew.
+21. **Views once made are kept** (Task 11). A sheet keeps the lines of its views by their camera, so a change of scale or a dimension added makes none again. A section is cut again after a change of scale, since its hatch is spaced on the paper: 20 ms for the plate.
+22. **Bodies in facets** (Task 11). Until Task 13 a part with an import in facets has no exact form. Its sheet is drawn from its facets as flat faces, which shows the same edges as before, but no centre lines, since a flat face has no axis. The rim of a hole in one is a round of chords, and a tolerance frame or a datum stands on it as on a circle: a second reader found them inside the hole, on one chord.
+23. **Profiles of ellipses and splines** (Task 12). An edge projected into a sketch is to be an ellipse or a spline, and neither could be used in a profile, where the polyline that it was could. So extrusions, revolves, sweeps and lofts take them first. A spline sweeps one face from corner to corner. In a smooth loft, one beside an arc of more than a quarter turn takes the arc's weights along its length, and stays as it is drawn. Where weights of its own would leave a crease between the sections, the loft is refused, as it is straight between them.
+24. **Whether loops cross is told by the curves** (Task 12). It was told by a polygon along each, 32 chords to an arc. A hole over the edge of its plate by a thousandth of its size was cut into a face whose loops cross, with nothing said, and a ring thinner than that was refused as crossing itself. Both are found now by the curves themselves, with the search the exact validator has for a face's loops. A loop's size no longer says which loop it is in, but how many others are round it.
+25. **What a projected edge is drawn as** (Task 12). A line, a circle or an arc as before, and else an ellipse, a part of one or a spline. An edge that a Boolean left in several pieces is one part of the ellipse they are on, or one spline that turns where they do. A build draws a projected edge again each time, and a sketch from before is made of its polyline's sides, so an entity that is a polyline stays one and any other becomes the curve. Files need no mark for that. A constraint can hold on to a projected curve's middle and its ends, as it could to a polyline's corners.
+26. **A highlight is what is drawn** (Task 12). Since stage 1 the highlight of a round face was made of its facets, because the commands worked on those. They work on the face now, so it is the face's own triangles, and the stencil and the second set of triangles go.
+27. **The way an axis points** (Task 12). The axis of a round face was worked out from its facets and pointed either way along itself, as they fell. It points as the surface's own does now. An angle mate of an older assembly measures the same angle from the other side where that turned it round, so it is changed to that when the file opens, and the parts stay where they were.
+28. **Two rims between the same two faces** (Task 12). A hole through a pipe leaves two edges of one name. They are listed as two edges of two faces and take a fillet together, and projecting them is refused as before, since they are not one curve.
+29. **What comes in as flat faces** (Task 13). A body with one face that cannot be read exactly is flat faces throughout, cut at 32 steps a turn as before stage 2 and with the names it had then. A face whose corners are not in one plane is divided into triangles. An exact body's edges may lie a thousandth of its size off their surfaces; one in flat faces may have them a hundredth off, or the bodies with the largest gaps would be left out, which are most of those this is for. A round face that cannot be cut where it is, or a face that crosses itself, still leaves its body out of an import, with both reasons. A part saved with a round face that cannot be cut has had it flat between its edges ever since, and keeps that shape, as flat faces with a note. The size is that of the body's edges, not of its corners, of which a cylinder has two.
+30. **A flat face knows its round one** (Task 13). A mate, a dimension or a hole's callout on a facet read the axis and the radius of the round face it stood for, so the flat faces say so too, and what an operation makes of them does. A sketch is not started on one, and a drawing leaves out the lines between two that stand for one face. Measures and exports are of the flat faces as they are, and Mass Properties and the status bar say so.
+31. **Interference by exact faces alone** (Task 13). A part in facets is checked as its flat faces. A flat across a hole stands a little inside it, so an exact pin of the hole's size is now said to clash with an import in flat faces, by the slivers between them. It was so before wherever the two were not cut at the same places.
+32. **Old parts with such a body** (Task 13). Up to format 35 such an import left the whole part in facets. The part is exact now, so its blends, shells and drafts are read as those of any part that was in facets then: the names they hold are changed to today's, and the file's report says what is round now.
+33. **A facet that is a face** (Task 13). A name `<face>/facet:<k>` meant a piece of a round face wherever it was met. Now it may be a face of the body itself. The numbering of facets after a cut and the check of a part against its facets look for a face of the whole name first. Both had refused every part with such a body, and left it in facets with nothing but a note.
+34. **What second readers found of flat bodies** (Task 13).
+    - Saved in a part and opened again, one could come back exact, since its edges had been moved onto its faces by then, and every name that the part had for its flat faces was lost. The file says `"exact": false` of it now, and it is made flat again, with the same faces.
+    - The hundredth of its size was held for round faces alone. A box with a corner 12 above its place came in as a body nobody drew. It is held for a flat face's edges and for the ends of every edge too.
+    - A tank's wall, 4 thick at a radius of 1000, is thinner than a flat stands off the round at 32 steps a turn. Its two sides went through each other where their steps did not match, which nothing looked for between a body and its cavity. Such a body is cut at 64 steps, or 128, and left out if it still crosses.
+    - A body whose file has one of its shells inside out is put right, as an exact one is.
+    - Making one can take seconds, so it can be stopped, and what the window made is not made again by a rebuild beside it.
+    - A line between two flats is an edge of the body, so a fillet that an older part has on one stays.
+35. **What second readers found of picks and profiles** (Task 12).
+    - An angle mate is changed for the way an axis points (Ruling 27) by a mark of its own, "ownAxes". The part format alone does not say it, since the same format was written both ways while this was built.
+    - The size of a part, as a script or the assistant is told it, and the middle of a face in the lists were taken from a B-spline's control points, which are outside it. They are of the surface itself now.
+    - A fitted edge ends within a tolerance of its corner, and a sketch's curves had to meet within a millionth, so from a size of about 20 on the outline of a cut face, projected into a sketch on it, was refused for a gap. A projected edge is drawn from corner to corner, and any profile's ends may be as far apart as a model of its size tells apart, a ten-millionth of it.
+    - A profile that touches its axis at two places sweeps an outside and a void that meet at points. They were one shell, which is no valid solid, so the next cut was refused. Each is a shell of its own.
+    - A spline is divided where it turns back, so a loop in it is found however small it is.
+36. **What second readers found of views and sections** (Tasks 9 and 10).
+    - Whether a face turns from the viewer beside a curve was asked at one place, 4 tolerances off. A spline whose side is flat for a stretch had no outline there. It is asked farther off, up to a ten-thousandth of the size, until the face leans one way.
+    - Outlines of one face can cross one another, as those of a stretched ring do, and past the crossing each may be a border or not. They are cut there. Nearly 200 of 360 such views had lost a part of their border.
+    - What is in front of a face by no more than the tolerance is one with it, which was held of the height. Of a wall that is all but edge on that is far too much room, and it hid what is behind it or not by chance. The height counts by how much the steeper of the two leans.
+    - Where two curves run together for a part of the way, `intersect` refuses them. Such a pair is followed by `closeStretches`, which stops now where two lie side by side a little farther apart than it was asked for: it halved them without end.
+    - A cut leg narrower than the spacing had no hatch line. Each part of a cut has one at least.
+    - A stretch was judged by one line of sight beside it. Near a corner, or where a border all but touches the curve, that place tells another thing than the rest. Two are asked, both faces beside the curve count, and where the places differ sixteen more are asked and the curve is divided between them. What cannot be told from beside is looked at straight, off the seams.
+    - **In the library:** `intersect` lost the crossings of a part of a thin ellipse with a spline or another ellipse, and said nothing: up to half of them where it is no thicker than some tolerances, as a circle is when seen all but edge on. The nearest place was sought on the whole ellipse, whose other side is as near, and was then outside the part. `EllipseCurve::closestBetween` seeks it on the part, for `intersect` and for the Boolean's `nearestOn`.
+    - A view of a shaft from its end took 20 s with 16 holes across it, since every rim lies on one circle there. Curves that are one all along are found out first: 1.7 s.
+    - Held against lines of sight at 21,000 views of random parts, some of them a hair off a standard one, and at the blends, shells and sweeps of the catalogues, no line is wrong.

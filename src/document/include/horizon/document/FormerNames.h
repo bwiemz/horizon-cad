@@ -137,6 +137,8 @@ private:
     bool isOfBlend(const std::string& name) const;
     bool isOfShell(const std::string& name) const;
     bool isOfPrism(const std::string& name) const;
+    /// Whether @p name is that of a face or an edge of an import in flat faces, as it was read.
+    bool isOfFlatImport(const std::string& name) const;
 
     PartMet m_met;
     std::vector<const Feature*> m_features;

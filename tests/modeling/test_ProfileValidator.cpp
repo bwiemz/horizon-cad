@@ -5,7 +5,9 @@
 #include <string>
 #include <vector>
 
+#include "horizon/drafting/BlockDefinition.h"
 #include "horizon/drafting/DraftArc.h"
+#include "horizon/drafting/DraftBlockRef.h"
 #include "horizon/drafting/DraftCircle.h"
 #include "horizon/drafting/DraftEllipse.h"
 #include "horizon/drafting/DraftHatch.h"
@@ -13,6 +15,7 @@
 #include "horizon/drafting/DraftPolyline.h"
 #include "horizon/drafting/DraftRadialDimension.h"
 #include "horizon/drafting/DraftRectangle.h"
+#include "horizon/drafting/DraftSpline.h"
 #include "horizon/drafting/DraftText.h"
 #include "horizon/modeling/ProfileValidator.h"
 
@@ -137,13 +140,13 @@ TEST(ProfileValidatorTest, AClosedPolylineIsAProfileAndAnOpenOneSaysWhere) {
 }
 
 TEST(ProfileValidatorTest, UnsupportedEntitiesAreNamed) {
-    std::vector<std::shared_ptr<hz::draft::DraftEntity>> ellipse{
-        std::make_shared<hz::draft::DraftEllipse>(hz::math::Vec2(0, 0), 3.0, 1.0, 0.0)};
-    auto result = ProfileValidator::validate(ellipse);
+    std::vector<std::shared_ptr<hz::draft::DraftEntity>> block{
+        std::make_shared<DraftBlockRef>(std::make_shared<BlockDefinition>(), hz::math::Vec2(0, 0))};
+    auto result = ProfileValidator::validate(block);
     EXPECT_FALSE(result.isClosed);
-    EXPECT_NE(result.errorMessage.find("an ellipse"), std::string::npos) << result.errorMessage;
-    EXPECT_EQ(result.errorMessage.find("circle cannot"), std::string::npos)
-        << "an ellipse is not blamed on a circle: " << result.errorMessage;
+    EXPECT_NE(result.errorMessage.find("a block reference (explode it first) cannot be used in a"),
+              std::string::npos)
+        << result.errorMessage;
 
     std::vector<std::shared_ptr<hz::draft::DraftEntity>> circleAndLine{
         std::make_shared<hz::draft::DraftLine>(hz::math::Vec2(0, 0), hz::math::Vec2(1, 0)),
@@ -151,6 +154,106 @@ TEST(ProfileValidatorTest, UnsupportedEntitiesAreNamed) {
     auto mixed = ProfileValidator::validate(circleAndLine);
     EXPECT_NE(mixed.errorMessage.find("a circle cannot be joined"), std::string::npos)
         << mixed.errorMessage;
+}
+
+// ---------------------------------------------------------------------------
+// Ellipses and splines
+// ---------------------------------------------------------------------------
+
+namespace {
+
+using Curves = std::vector<std::shared_ptr<DraftEntity>>;
+
+std::shared_ptr<DraftEntity> named(std::shared_ptr<DraftEntity> entity, std::uint64_t id) {
+    entity->setId(id);
+    return entity;
+}
+
+std::string refusalOf(const Curves& curves) {
+    const auto result = ProfileValidator::validate(curves);
+    EXPECT_FALSE(result.isClosed);
+    const auto regions = ProfileValidator::regions(curves);
+    EXPECT_FALSE(regions.ok());
+    return result.errorMessage;
+}
+
+}  // namespace
+
+TEST(ProfileValidatorTest, AnEllipseIsALoopAndAPartOfOneIsNot) {
+    auto ellipse = std::make_shared<DraftEllipse>(Vec2(2, 1), 5.0, 3.0, 0.3);
+    const auto whole = ProfileValidator::validate({ellipse});
+    ASSERT_TRUE(whole.isClosed) << whole.errorMessage;
+    EXPECT_EQ(whole.orderedEdges.size(), 1u);
+
+    auto part = std::make_shared<DraftEllipse>(Vec2(2, 1), 5.0, 3.0, 0.3);
+    part->setPart(1.0, 2.0);
+    EXPECT_NE(refusalOf({part}).find("the profile is open"), std::string::npos);
+    const auto closed = ProfileValidator::validate(
+        {part, std::make_shared<DraftLine>(part->startPoint(), part->endPoint())});
+    ASSERT_TRUE(closed.isClosed) << closed.errorMessage;
+    EXPECT_EQ(closed.orderedEdges.size(), 2u);
+
+    EXPECT_EQ(refusalOf({std::make_shared<DraftEllipse>(Vec2(2, 1), 5.0, 0.0)}),
+              "an ellipse of the profile at (2, 1) has no width");
+}
+
+TEST(ProfileValidatorTest, ASplineIsDividedAtItsCornersAndNowhereElse) {
+    const std::vector<Vec2> round = {{10, 0}, {8, 7}, {0, 5}, {-7, 8}, {-10, -1}, {6, -7}};
+    const auto smooth =
+        ProfileValidator::validate({named(std::make_shared<DraftSpline>(round, true), 7)});
+    ASSERT_TRUE(smooth.isClosed) << smooth.errorMessage;
+    EXPECT_EQ(smooth.edgeSources, std::vector<std::string>{"e7"});
+
+    // On knots of its own: smooth at 1, where its two halves meet as one line, and not at 2.
+    const auto own = DraftSpline::onKnots({{0, 0}, {4, 0}, {6, 2}, {8, 4}, {8, 8}, {4, 8}, {0, 8}},
+                                          {}, 2, {0, 0, 0, 1, 1, 2, 2, 3, 3, 3});
+    ASSERT_TRUE(own);
+    const Curves curves = {named(own, 7),
+                           named(std::make_shared<DraftLine>(Vec2(0, 8), Vec2(0, 0)), 8)};
+    const auto cornered = ProfileValidator::validate(curves);
+    ASSERT_TRUE(cornered.isClosed) << cornered.errorMessage;
+    EXPECT_EQ(cornered.edgeSources, (std::vector<std::string>{"e7.0", "e7.1", "e8"}));
+
+    // One that ends where it starts and goes another way there is two, so that no face of it meets
+    // itself in an edge.
+    const auto drop =
+        DraftSpline::onKnots({{0, 0}, {10, 0}, {0, 10}, {0, 0}}, {}, 3, {0, 0, 0, 0, 1, 1, 1, 1});
+    ASSERT_TRUE(drop);
+    const auto halved = ProfileValidator::validate({named(drop, 7)});
+    ASSERT_TRUE(halved.isClosed) << halved.errorMessage;
+    EXPECT_EQ(halved.edgeSources, (std::vector<std::string>{"e7.0", "e7.1"}));
+
+    // Of too few points it is the lines between them.
+    const auto lines = ProfileValidator::validate(
+        {named(std::make_shared<DraftSpline>(std::vector<Vec2>{{0, 0}, {5, 0}, {0, 5}}), 7),
+         named(std::make_shared<DraftLine>(Vec2(0, 5), Vec2(0, 0)), 8)});
+    ASSERT_TRUE(lines.isClosed) << lines.errorMessage;
+    EXPECT_EQ(lines.edgeSources, (std::vector<std::string>{"e7.0", "e7.1", "e8"}));
+}
+
+TEST(ProfileValidatorTest, WhatASplineCannotSweepIsSaid) {
+    // It turns about on the spot: a cusp, at a place that is no knot of it.
+    const auto cusp =
+        DraftSpline::onKnots({{0, 0}, {10, 10}, {0, 10}, {10, 0}}, {}, 3, {0, 0, 0, 0, 1, 1, 1, 1});
+    ASSERT_TRUE(cusp);
+    EXPECT_EQ(refusalOf({cusp, std::make_shared<DraftLine>(Vec2(10, 0), Vec2(0, 0))}),
+              "a spline of the profile comes to a stop at (5, 7.5)");
+    const std::vector<Vec2> round = {{10, 0}, {8, 7}, {0, 5}, {-7, 8}, {-10, -1}, {6, -7}};
+    auto weighted = std::make_shared<DraftSpline>(round, true);
+    weighted->setWeights({1, 1, -1, 1, 1, 1});
+    EXPECT_EQ(refusalOf({weighted}),
+              "a spline of the profile has a point with a weight that is not above zero");
+    std::vector<Vec2> nowhere = round;
+    nowhere[2].x = std::nan("");
+    EXPECT_EQ(refusalOf({std::make_shared<DraftSpline>(nowhere, true)}),
+              "a spline of the profile has a point that is not a finite number");
+    // An eight.
+    EXPECT_NE(
+        refusalOf(
+            {std::make_shared<DraftSpline>(
+                std::vector<Vec2>{{0, 0}, {10, 0}, {10, 10}, {0, 0}, {-10, -10}, {-10, 0}}, true)})
+            .find("crosses"),
+        std::string::npos);
 }
 
 // ---------------------------------------------------------------------------

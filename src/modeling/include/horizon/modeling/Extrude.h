@@ -17,10 +17,10 @@ namespace hz::model {
 ///
 /// Supported profiles:
 ///   - Rectangle (4 DraftLine loop) → box topology (8V, 12E, 6F)
-///   - Any other closed loop of lines and arcs, or a single circle → an
-///     N-sided prism (2N V, 3N E, N+2 F)
+///   - Any other closed loop of lines, arcs, parts of ellipses and splines, or
+///     a single closed curve → an N-sided prism (2N V, 3N E, N+2 F)
 ///
-/// Arcs and circles are faceted: each is followed along its curve at
+/// Curves are faceted, arcs and circles so: each is followed along its curve at
 /// `segments` chords per full turn (or at the count its own radius needs to
 /// keep every chord within `chordTolerance`, when that is positive), so the
 /// volume converges to the exact one from below.  Every face is planar and

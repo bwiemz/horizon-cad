@@ -17,6 +17,7 @@
 #include <utility>
 #include <vector>
 
+#include "BodyInFacets.h"
 #include "BuiltPart.h"
 #include "ExactCounterpart.h"
 #include "StepTestText.h"
@@ -726,38 +727,73 @@ TEST(ExactCounterpart, ALoneBodyTurnedInsideOutIsSaidToFaceInward) {
     EXPECT_NEAR(volumeOf(*part.solid()), 2.5 * kPi, 2.5 * kPi * 1e-2) << "its facets face out";
 }
 
-// Ruling 49: a part saved before stage 2 whose imported body's STEP no exact form holds opens
-// with the body as it was, and no counterpart: the note is the import's.
-TEST(ExactCounterpart, AnOldPartsBodyThatIsNotExactHasNone) {
-    auto box = hz::model::PrimitiveFactory::makeBox(7.0, 11.0, 13.0);
-    std::string text = hz::io::StepFormat::toString({box.get()});
-    const std::string corner = "(7.,11.,13.)";
-    ASSERT_NE(text.find(corner), std::string::npos);
-    text.replace(text.find(corner), corner.size(), "(7.,11.,13.2)");
-    hz::io::StepReadOptions keep;
-    keep.keepWhenNotExact = true;
-    auto solids = hz::io::StepFormat::fromString(text, nullptr, nullptr, keep);
-    ASSERT_EQ(solids.size(), 1u) << hz::io::StepFormat::lastError();
+namespace {
 
+/// A part of the import @p body alone, saved and opened in @p opened, and built; what opening it
+/// said in @p report.
+void saveAndOpen(std::unique_ptr<hz::doc::ImportedBodyFeature> body, Document& opened,
+                 hz::io::ImportReport& report) {
+    ASSERT_NE(body, nullptr);
     Document original;
     original.setType(DocumentType::Part);
-    original.featureTree().addFeature(imported(std::move(solids.front()), "creo.step"));
-    Document opened;
+    original.featureTree().addFeature(std::move(body));
     std::string error;
-    hz::io::ImportReport report;
     ASSERT_TRUE(hz::io::NativeFormat::documentFromJson(
         hz::io::NativeFormat::documentToJson(original, false), opened, &error, &report))
         << error;
     ASSERT_TRUE(opened.rebuildModel()) << opened.lastBuildMessage();
-    ASSERT_NE(opened.solid(), nullptr);
-    EXPECT_EQ(opened.exactSolid(), nullptr);
-    EXPECT_FALSE(opened.exactMesh());
+}
+
+}  // namespace
+
+// Stage 7, Task 13: a part whose imported body's STEP is not exact has it in flat faces, and says
+// so: the import's own note, for as long as it is in the part.
+TEST(ExactCounterpart, AnImportThatIsNotExactIsInFlatFacesAndSaysSo) {
+    Document opened;
+    hz::io::ImportReport report;
+    ASSERT_NO_FATAL_FAILURE(saveAndOpen(hz::in_facets::importedFlat(), opened, report));
+    ASSERT_NE(opened.exactSolid(), nullptr) << opened.exactNote();
+    EXPECT_TRUE(opened.exactMesh());
+    EXPECT_NEAR(volumeOf(*opened.exactSolid()), hz::in_facets::kFlatBodysVolume, 1e-9);
+    EXPECT_EQ(opened.exactNoteKind(), ExactNoteKind::ImportedInFlatFaces);
     ASSERT_EQ(report.converted.size(), 1u);
-    EXPECT_EQ(opened.exactNoteKind(), ExactNoteKind::ShownFromFacets);
     EXPECT_EQ(opened.exactNote(), report.converted.front());
-    const auto* body = dynamic_cast<const ImportedBodyFeature*>(opened.featureTree().feature(0));
-    ASSERT_NE(body, nullptr);
-    EXPECT_EQ(body->exactBody(), nullptr);
+
+    // A rebuild of the same takes it as it was, note and all.
+    const auto* shown = opened.exactSolid();
+    opened.featureTree().markChanged();
+    ASSERT_TRUE(opened.rebuildModel()) << opened.lastBuildMessage();
+    EXPECT_EQ(opened.exactSolid(), shown);
+    EXPECT_EQ(opened.exactNoteKind(), ExactNoteKind::ImportedInFlatFaces);
+
+    // Cut, it is said still; suppressed, no more.
+    auto block = hz::doc::PrimitiveFeature::makeBox(4.0, 4.0, 40.0);
+    block->setOperation(hz::doc::BodyOperation::Cut);
+    opened.featureTree().addFeature(std::move(block));
+    ASSERT_TRUE(opened.rebuildModel()) << opened.lastBuildMessage();
+    ASSERT_NE(opened.exactSolid(), nullptr) << opened.exactNote();
+    EXPECT_NE(opened.exactSolid(), shown);
+    EXPECT_EQ(opened.exactNoteKind(), ExactNoteKind::ImportedInFlatFaces);
+    opened.featureTree().feature(0)->setSuppressed(true);
+    opened.featureTree().feature(1)->setOperation(hz::doc::BodyOperation::NewBody);
+    ASSERT_TRUE(opened.rebuildModel()) << opened.lastBuildMessage();
+    EXPECT_NE(opened.exactSolid(), nullptr);
+    EXPECT_EQ(opened.exactNoteKind(), ExactNoteKind::None) << opened.exactNote();
+}
+
+// One with a face that cannot be cut where its surface is has been flat between its edges since it
+// was imported, and is written so: an old part keeps the shape it had. (A file with such a face is
+// not imported any more: test_FlatImports.)
+TEST(ExactCounterpart, AnOldPartsBodyWithAStraySideKeepsItsShape) {
+    Document opened;
+    hz::io::ImportReport report;
+    ASSERT_NO_FATAL_FAILURE(saveAndOpen(
+        hz::in_facets::importedAt(hz::in_facets::bodyIn(hz::in_facets::boxFileWithAStraySide()),
+                                  Vec3(1, 2, 3)),
+        opened, report));
+    ASSERT_NE(opened.exactSolid(), nullptr) << opened.exactNote();
+    EXPECT_EQ(opened.exactSolid()->faceCount(), 6u);
+    EXPECT_NEAR(volumeOf(*opened.exactSolid()), 7.0 * 11.0 * 13.0, 1e-9);
 }
 
 // The counterpart follows the history through undo and redo: an undo of the feature that dropped

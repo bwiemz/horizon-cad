@@ -20,6 +20,8 @@ add_library(hz_geometry STATIC
     src/PcurveInStep.cpp
     src/Evaluations.cpp
     src/surfaces/IsoCurve.cpp
+    src/surfaces/Outline.cpp
+    src/surfaces/OutlineSpline.cpp
     src/surfaces/SignedDistance.cpp
     src/curves/IntersectionCurve.cpp
     src/curves/StretchedIntersection.cpp

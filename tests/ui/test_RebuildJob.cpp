@@ -145,25 +145,40 @@ TEST(RebuildJobTest, AWorkerAndTheWindowReuseEachOthersExactCounterpart) {
 // A worker's rebuild of a part made of imports reads no STEP (I4): its copy's bodies are the
 // document's own. A body kept without its exact form, its carriers and a note saying why (as a
 // part file saved before stage 2 may keep one), is the body the worker builds, and the counterpart
-// the window made of it, which says why it is shown from facets, is the worker's too. Its STEP read
-// again would have come in exact: a box's faces are planes.
+// the window made of it, in flat faces since stage 7, which says why, is the worker's too. Its STEP
+// read again would have come in exact: a box's faces are planes. The flat faces, which can take
+// seconds to make, are the window's as well.
 TEST(RebuildJobTest, AWorkersRebuildOfImportsReadsNoStep) {
     const std::string note =
         "imported body \"old.step\": not exact (as it was saved); kept as it was";
     const auto part = partOf(hz::model::PrimitiveFactory::makeBox(2, 3, 4), "old.step", note);
     ASSERT_TRUE(part->rebuildModel()) << part->lastBuildMessage();
-    ASSERT_EQ(part->exactSolid(), nullptr);
-    EXPECT_EQ(part->exactNoteKind(), hz::doc::ExactNoteKind::ShownFromFacets);
+    ASSERT_NE(part->exactSolid(), nullptr);
+    EXPECT_EQ(part->exactNoteKind(), hz::doc::ExactNoteKind::ImportedInFlatFaces);
     EXPECT_EQ(part->exactNote(), note);
-    const auto made = part->exactCounterpart();
-    ASSERT_NE(made, nullptr);
+    const hz::topo::Solid* const shown = part->exactSolid();
+    const auto mesh = part->exactMesh();
+    const auto* imported = dynamic_cast<const ImportedBodyFeature*>(part->featureTree().feature(0));
+    ASSERT_NE(imported, nullptr);
+    {
+        hz::io::SharedImports shared;
+        const std::string text = hz::io::NativeFormat::documentToJson(*part, false, &shared);
+        Document copy;
+        ASSERT_TRUE(hz::io::NativeFormat::documentFromJson(text, copy, nullptr, nullptr, &shared));
+        ASSERT_EQ(copy.featureTree().featureCount(), 1u);
+        const auto* copied =
+            dynamic_cast<const ImportedBodyFeature*>(copy.featureTree().feature(0));
+        ASSERT_NE(copied, nullptr);
+        EXPECT_EQ(copied->flatFaces(), imported->flatFaces()) << "made once for both";
+    }
 
     hz::ui::RebuildJob job(*part);
     hz::doc::BuildResult result = ranOnItsWorker(job);
-    EXPECT_EQ(result.exact, made) << "the window's counterpart, made of the same body";
     ASSERT_TRUE(part->applyBuild(std::move(result))) << part->lastBuildMessage();
-    EXPECT_EQ(part->exactSolid(), nullptr) << "a box read again from its STEP comes in exact";
-    EXPECT_EQ(part->exactNoteKind(), hz::doc::ExactNoteKind::ShownFromFacets);
+    EXPECT_EQ(part->exactSolid(), shown) << "the window's counterpart, made of the same body";
+    EXPECT_EQ(part->exactMesh(), mesh);
+    EXPECT_EQ(part->exactNoteKind(), hz::doc::ExactNoteKind::ImportedInFlatFaces)
+        << "a box read again from its STEP comes in exact";
     EXPECT_EQ(part->exactNote(), note);
     EXPECT_NEAR(volumeOf(*part), 24.0, 1e-9);
 }

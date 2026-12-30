@@ -9,6 +9,7 @@
 
 #include "horizon/drafting/DraftEntity.h"
 #include "horizon/math/Vec2.h"
+#include "horizon/modeling/ProfileValidator.h"
 
 namespace hz::model {
 
@@ -28,6 +29,18 @@ std::vector<std::shared_ptr<draft::DraftEntity>> shapeOf(
 /// Rectangles and polylines as the line segments they are drawn with; every other entity as
 /// itself, but construction geometry, which is left out.
 Curves asCurves(const std::vector<std::shared_ptr<draft::DraftEntity>>& entities);
+
+/// @p curves, of a profile, with each spline in parts between its corners (exact::profilePartsOf):
+/// a DraftSpline on knots of its own that has none, or a line. An ellipse is as it was. Refuses
+/// (exact::Refusal, Places.h) one that sweeps no face, saying why.
+Curves smoothCurves(const Curves& curves);
+
+/// Whether @p entity is an ellipse or a spline.
+bool isFreeCurve(const draft::DraftEntity& entity);
+
+/// Whether an ellipse or a spline is among the curves of @p loop: no faceted construction before
+/// the exact one was made of such, for its facets and their names to be like.
+bool hasFreeCurve(const ProfileValidationResult& loop);
 
 /// What kind of entity this is, for a message about one that cannot be used.
 const char* kindOf(const draft::DraftEntity& entity);

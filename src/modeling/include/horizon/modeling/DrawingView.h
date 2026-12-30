@@ -1,5 +1,6 @@
 #pragma once
 
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -57,10 +58,10 @@ struct DrawingView {
     std::vector<DrawingBalloon> balloons;           ///< BOM balloons anchored to this view's edges
     std::vector<HoleCallout> holeCallouts;          ///< holes' sizes, on leaders from their edges
 
-    // Section views (Phase 61): the cut profile and its hatching, in view
-    // space. Empty for ordinary projection views.
-    std::vector<std::vector<math::Vec2>> sectionLoops;            ///< closed cut boundaries
-    std::vector<std::pair<math::Vec2, math::Vec2>> sectionHatch;  ///< 45° hatch segments
+    /// A section's lines across what it cuts, at 45°, in view space; none where
+    /// it cuts nothing. The lines round what it cuts are among @c edges
+    /// (ProjectedEdge::onCut).
+    std::vector<std::pair<math::Vec2, math::Vec2>> sectionHatch;
     /// Centre lines (Phase 149), in view space, to the outline: a cross on
     /// each hole or boss seen end-on, an axis along each seen side-on. The
     /// export runs them a little past it.
@@ -75,6 +76,8 @@ struct DrawingView {
     bool showHidden = true;
     bool showTangentEdges = true;
     bool showCentreLines = true;
+    /// What of the view could not be drawn, and why; empty when all of it is there.
+    std::string problem;
 
     /// Where a view-space point lands on the sheet. Every renderer maps with
     /// this, so a view's scale reaches all it draws.
@@ -82,6 +85,10 @@ struct DrawingView {
         return {(p.x - boundsMin.x) * scale + placement.x,
                 (p.y - boundsMin.y) * scale + placement.y};
     }
+
+    /// The line that a mark on the edge named @p feature points at: the longest it is drawn as, of
+    /// those that are seen where any is. Null where the view does not show it.
+    const ProjectedEdge* lineOf(const topo::TopologyID& feature) const;
 
     /// Model-space extents.
     double width() const { return boundsMax.x - boundsMin.x; }
@@ -102,23 +109,59 @@ struct Drawing {
     std::vector<DrawingView> views;
 };
 
-/// Builds standard multi-view drawings from a solid.
+/// What a drawing is of: one solid, or several that may hide one another, as an
+/// assembly's parts do. Each is drawn from its exact faces; one that has none
+/// (it was made in facets) from its facets as flat ones (exact::flatFaced).
+///
+/// It keeps the views DrawingGenerator makes of it, and gives them again: a sheet's lines are the
+/// same at every scale, and after a dimension is added. The solids are to stay as they are, and to
+/// last, while it does.
+class DrawnBodies {
+public:
+    // NOLINTNEXTLINE(google-explicit-constructor): a drawing of one solid is a drawing of it
+    DrawnBodies(const topo::Solid& solid) : DrawnBodies(std::vector<const topo::Solid*>{&solid}) {}
+    // NOLINTNEXTLINE(google-explicit-constructor)
+    DrawnBodies(std::vector<const topo::Solid*> solids);
+
+    /// Each solid's exact form, in the order given.
+    const std::vector<const topo::Solid*>& solids() const { return m_solids; }
+    /// Which of them could not be had, and why; empty when all could.
+    const std::string& problem() const { return m_problem; }
+
+private:
+    friend class DrawingGenerator;
+    struct Kept;
+
+    std::vector<const topo::Solid*> m_solids;
+    std::vector<std::shared_ptr<const topo::Solid>> m_made;
+    std::string m_problem;
+    std::shared_ptr<Kept> m_kept;  ///< the views made; a copy shares them
+};
+
+/// Builds the views of a drawing, each from the true curves of what it shows
+/// (exact::drawn, exact::drawnCut).
 class DrawingGenerator {
 public:
-    /// Project @p solid through a standard @p view, compute its 2D bounds, and
-    /// return the (unplaced) DrawingView.
-    static DrawingView makeView(const topo::Solid& solid, StandardView view);
+    /// The standard @p view of @p bodies, with its bounds, not placed yet.
+    static DrawingView makeView(const DrawnBodies& bodies, StandardView view);
 
-    /// Project @p solid through an arbitrary camera — the basis for auxiliary
-    /// views (e.g. looking square at an angled face). `kind` is left at its
-    /// default; `projection` records the camera used.
-    static DrawingView makeView(const topo::Solid& solid, const ViewProjection& projection);
+    /// @p bodies through any camera — the basis for auxiliary views (e.g.
+    /// looking square at an angled face). `kind` is left at its default;
+    /// `projection` records the camera used.
+    static DrawingView makeView(const DrawnBodies& bodies, const ViewProjection& projection);
 
     /// An auxiliary view looking straight at a face with the given outward
     /// @p faceNormal (the view direction is the negated normal, so the face
     /// faces the viewer). @p up orients the vertical axis.
-    static DrawingView auxiliaryView(const topo::Solid& solid, const math::Vec3& faceNormal,
+    static DrawingView auxiliaryView(const DrawnBodies& bodies, const math::Vec3& faceNormal,
                                      const math::Vec3& up = math::Vec3(0.0, 0.0, 1.0));
+
+    /// What is left of @p bodies behind the plane through @p point across
+    /// @p normal, looked at from in front of it (against the normal), what it
+    /// cuts hatched with lines @p hatchSpacing apart in the model. Hidden lines
+    /// are left out, as sections do.
+    static DrawingView sectionView(const DrawnBodies& bodies, const math::Vec3& point,
+                                   const math::Vec3& normal, double hatchSpacing = 2.0);
 
     /// The camera of an auxiliary view taken from a view through @p from:
     /// square to the line @p a - @p b in that view's space (an inclined face
@@ -138,7 +181,7 @@ public:
     /// The classic engineering layout: front (lower-left), top (above front),
     /// right (right of front), and isometric (upper-right), placed without
     /// overlap and separated by @p gap.
-    static Drawing standardViews(const topo::Solid& solid, double gap = 10.0);
+    static Drawing standardViews(const DrawnBodies& bodies, double gap = 10.0);
 
     /// The standard scales, largest first: 10:1 down to 1:100 (ISO 5455).
     static const std::vector<double>& standardScales();
@@ -150,7 +193,7 @@ public:
     /// @p fixedScale when it is positive (the user chose it; it may not fit).
     /// @p chosenScale receives the scale used. Tangent edges are left out, as
     /// drawings show them.
-    static Drawing sheetLayout(const topo::Solid& solid, const Sheet& sheet,
+    static Drawing sheetLayout(const DrawnBodies& bodies, const Sheet& sheet,
                                const TitleBlock& titleBlock, double gap = 10.0,
                                double* chosenScale = nullptr, double fixedScale = 0.0);
 
@@ -172,13 +215,12 @@ public:
                                     const Sheet& sheet, const TitleBlock& titleBlock,
                                     double gap = 10.0, bool* fits = nullptr);
 
-    /// A detail view: crop @p source's geometry to the circle (@p center,
-    /// @p radius) in view space and enlarge it by @p scale about that center.
-    /// Edges crossing the circle are clipped to it; each kept edge preserves its
-    /// visibility and source TopologyID. The returned view carries @p source's
-    /// projection and its own recomputed bounds.
+    /// A detail view: what @p source shows in the circle (@p center,
+    /// @p radius), in its view space. Lines that cross the circle end on it;
+    /// each keeps what it is. The view has @p source's projection and bounds of
+    /// its own; how much larger it is drawn is its scale's to say.
     static DrawingView detailView(const DrawingView& source, const math::Vec2& center,
-                                  double radius, double scale);
+                                  double radius);
 };
 
 }  // namespace hz::model

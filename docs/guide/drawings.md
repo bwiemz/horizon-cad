@@ -44,8 +44,11 @@ tab it changes the sheet as the Drawing menu does: see
 ## Dimensions
 
 **Add Dimension**, then click edges on the views: a circle gets its
-diameter, an arc its radius, a straight edge its length. **Remove
-Dimension**, then click an edge, removes its dimension.
+diameter, an arc its radius, a straight edge its length. The outline of a round
+face can be dimensioned too: the side of a cylinder has its length, and the
+outline of a ball its diameter. A length is the edge's own in the part, also
+where the view sees it aslant. **Remove Dimension**, then click an edge, removes
+its dimension.
 
 **Add Hole Callout**, then click an edge of a hole made with **Hole**: the
 hole is called out on a leader, its size and depth as the Hole feature says
@@ -102,7 +105,9 @@ The 2D tools draw notes on the sheet. They are kept with the sheet and move
 with their view. The sheet's own layers (its views, border and title block)
 are locked.
 
-**File ▸ Export ▸ PDF...** or **SVG...** writes the sheet on its paper at 1:1.
+**File ▸ Export ▸ PDF...** or **SVG...** writes the sheet on its paper at 1:1,
+and **DXF...** for another CAD program. In all three a circle is a circle and a
+curve a curve, not short lines.
 
 Each change to a sheet (its title block, paper, scale, a view added, moved
 or removed, a view's settings, a dimension, a frame or a datum) is one step

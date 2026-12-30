@@ -53,6 +53,11 @@ void control(const std::vector<Knot<V>>& k, std::vector<V>& points, std::vector<
     points.push_back(k.front().value);
     knots.assign(4, k.front().t);
     for (std::size_t i = 1; i < k.size(); ++i) {
+        if (k[i].t == k[i - 1].t) {
+            points.push_back(k[i].value);
+            knots.push_back(k[i].t);
+            continue;
+        }
         const double third = (k[i].t - k[i - 1].t) / 3.0;
         points.push_back(k[i - 1].value + k[i - 1].slope * third);
         points.push_back(k[i].value - k[i].slope * third);

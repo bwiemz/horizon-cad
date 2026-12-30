@@ -1,8 +1,10 @@
 #include "horizon/document/AssemblyMates.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -10,7 +12,9 @@
 #include "horizon/document/DocumentManager.h"
 #include "horizon/document/FeatureTree.h"
 #include "horizon/document/FormerNames.h"
+#include "horizon/math/Constants.h"
 #include "horizon/modeling/MateGeometry.h"
+#include "horizon/modeling/Naming.h"
 
 namespace hz::doc {
 
@@ -43,6 +47,10 @@ std::optional<model::MateFrame> frameOf(const AssemblyDocument& assembly,
         return model::MateGeometry::frameForEdge(*solid, ref.faceId.tag());
     }
     const topo::Face* face = model::MateGeometry::findFace(*solid, ref.faceId);
+    if (face == nullptr) {
+        // One facet of a round face, whose frame is the face's.
+        face = model::findFace(*solid, model::logicalFace(ref.faceId.tag()));
+    }
     if (face == nullptr) return std::nullopt;
     return model::MateGeometry::frameForFace(*face);
 }
@@ -50,6 +58,39 @@ std::optional<model::MateFrame> frameOf(const AssemblyDocument& assembly,
 /// How a mate whose geometry is not found is said.
 std::string unresolvedMate(uint64_t id) {
     return "mate " + std::to_string(id) + " references geometry that could not be resolved";
+}
+
+/// Turns @p mate (Mate::toFacetsAxes) to the way its axes point now, if its components are
+/// resolved. A round face's or an edge's axis was worked out from its facets and pointed either way
+/// along itself, as they fell; it points as the face's or the edge's own axis does now, and the
+/// angle to it is what is left of half a turn where that is the other way. The components are where
+/// the mate held them: it is measured the way that is nearer there.
+void turnWithItsAxes(const AssemblyDocument& assembly, Mate& mate) {
+    const auto a = frameOf(assembly, mate.a), b = frameOf(assembly, mate.b);
+    if (!a || !b) return;
+    mate.toFacetsAxes = false;
+    const auto either = [](const model::MateFrame& frame) {
+        return frame.kind == model::MateFrameKind::Cylindrical ||
+               frame.kind == model::MateFrameKind::Line ||
+               frame.kind == model::MateFrameKind::Circle;
+    };
+    if (!either(*a) && !either(*b)) return;
+    const math::Vec3 one =
+        a->transformed(assembly.component(mate.a.componentId)->transform).direction;
+    const math::Vec3 other =
+        b->transformed(assembly.component(mate.b.componentId)->transform).direction;
+    const double now = std::atan2(one.cross(other).length(), one.dot(other));
+    const bool isLimited = mate.minimum.has_value() || mate.maximum.has_value();
+    const double least = isLimited ? mate.minimum.value_or(0.0) : mate.value;
+    const double most = isLimited ? mate.maximum.value_or(math::kPi) : mate.value;
+    const auto off = [&](double angle) { return std::max({0.0, least - angle, angle - most}); };
+    if (off(math::kPi - now) >= off(now) - 1e-9) return;
+    mate.value = math::kPi - mate.value;
+    const std::optional<double> minimum = mate.minimum;
+    mate.minimum.reset();
+    if (mate.maximum) mate.minimum = math::kPi - *mate.maximum;
+    mate.maximum.reset();
+    if (minimum) mate.maximum = math::kPi - *minimum;
 }
 
 /// Whether @p mate is on a pattern's instance (gather() refuses it).
@@ -163,8 +204,12 @@ void AssemblyMates::readFormerNames(AssemblyDocument& assembly) {
             kept.given = side->named;
             const auto now = readFormerName(*comp, kept);
             if (!now || now->lost != nullptr) continue;
-            side->faceId = topo::TopologyID::fromTag(now->name);
+            side->faceId = topo::TopologyID::fromTag(
+                kind == StoredReference::Kind::Face ? model::logicalFace(now->name) : now->name);
             side->named = NameAge::Now;
+        }
+        if (mate.toFacetsAxes && mate.a.named == NameAge::Now && mate.b.named == NameAge::Now) {
+            turnWithItsAxes(assembly, mate);
         }
     }
 }

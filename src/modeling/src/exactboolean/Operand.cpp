@@ -8,8 +8,10 @@
 #include <sstream>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 #include "Probe.h"
+#include "horizon/geometry/curves/AnalyticCurves.h"
 #include "horizon/geometry/curves/Circle2D.h"
 #include "horizon/geometry/curves/Curve3.h"
 #include "horizon/geometry/surfaces/AnalyticSurfaces.h"
@@ -315,7 +317,11 @@ Nearest nearestOn(const geo::Curve3& curve, double lo, double hi, const Vec3& po
     offer(hi);
     double t = curve.closestParameter(point);
     if (curve.periodic()) t = intoWindow(t, lo, curve.range().max - curve.range().min);
-    if (t > lo && t < hi) offer(t);
+    if (t > lo && t < hi) {
+        offer(t);
+    } else if (const auto* ellipse = dynamic_cast<const geo::EllipseCurve*>(&curve)) {
+        if (const auto again = ellipse->closestBetween(point, lo, hi)) offer(*again);
+    }
     return nearest;
 }
 
@@ -409,8 +415,8 @@ FaceDomain layOut(const topo::Face& face, const math::ModelTolerance& tolerance,
         }
         if (!addSides(ring, domain.sides)) return refuse("an edge of it is not finite");
         topo::LoopPolygon loop;
-        if (!topo::unwrapLoop(ring, topo::kLoopSamples, surface, periodU, periodV, allowances, loop,
-                              topo::loopSense(face, outer))) {
+        if (!topo::unwrapLoop(ring, topo::loopSamplesFor(ring, surface), surface, periodU, periodV,
+                              allowances, loop, topo::loopSense(face, outer))) {
             return refuse("a loop of it closes only after winding round its surface");
         }
         if (!std::all_of(loop.begin(), loop.end(), [](const topo::LoopSegment& s) {

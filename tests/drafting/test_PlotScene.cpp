@@ -208,7 +208,7 @@ TEST(PlotSceneTest, WeightsDashesAndColoursOnPaper) {
 // scale it may not fit, and that is said.
 TEST(PlotSceneTest, TheDrawingSitsOnThePaper) {
     PlotScene scene;
-    scene.strokes.push_back({{Vec2(0, 0), Vec2(100, 50)}, false, 0xFF000000, 1.0, 1});
+    scene.strokes.push_back({{Vec2(0, 0), Vec2(100, 50)}, false, 0xFF000000, 1.0, 1, {}});
     scene.bounds.expand(hz::math::Vec3(0, 0, 0));
     scene.bounds.expand(hz::math::Vec3(100, 50, 0));
 

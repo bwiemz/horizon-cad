@@ -16,24 +16,35 @@ namespace hz::model {
 /// later features.
 std::string wholeEdgeName(const std::string& tag);
 
+/// How an exact edge that a sketch does not show as a line, a circle or an arc is drawn.
+enum class ProjectedAs {
+    /// As what it is: an ellipse, a part of one, or a spline.
+    Curve,
+    /// As a polyline through points of it, a turn of a circle or an ellipse in 32 and as finely
+    /// round anything else: what every such edge was drawn as in a sketch of format 35 or before,
+    /// which is made of its sides.
+    Polyline,
+};
+
 /// The edge of @p solid named @p edge (a name as wholeEdgeName() gives it: a
 /// curve's chords together) drawn straight onto @p plane (Phase 157), in
-/// the plane's own 2D coordinates:
-/// - a line, for a straight edge;
-/// - a circle or an arc, for a round edge lying parallel to the plane;
-/// - otherwise a polyline through its chords' ends (a circle seen at a
-///   slant, a spline), or, for an exact edge (topo::Edge::exactCurve), through
-///   points of its curve, how many depending on the curve alone: a turn of a
-///   circle or an ellipse in 32, and as finely round anything else. A
-///   polyline and not a spline, as a profile can be drawn with one.
-/// An exact edge gives its curve's own centre and radius, whatever it is cut
-/// into for anything else.
+/// the plane's own 2D coordinates. An exact edge (topo::Edge::exactCurve) is
+/// drawn exactly, whatever it is cut into for anything else:
+/// - a line, where it is seen as one: a straight edge, a circle seen edge on;
+/// - a circle or an arc, an ellipse or a part of one;
+/// - otherwise a spline, one also of an edge in several pieces that follow
+///   one another along different curves;
+/// - or, with @p as ProjectedAs::Polyline, a polyline for what is neither a
+///   line, a circle nor an arc.
+/// One that is held in chords is a line, a circle or an arc where it lies
+/// parallel to the plane, or a polyline through the chords' ends.
 /// A new entity, with nothing else set: its caller names the edge it
 /// follows. Null, and why in @p why ("is not there", "is seen end on"),
 /// when there is nothing to draw.
 std::shared_ptr<draft::DraftEntity> projectEdge(const topo::Solid& solid, const std::string& edge,
                                                 const draft::SketchPlane& plane,
-                                                std::string* why = nullptr);
+                                                std::string* why = nullptr,
+                                                ProjectedAs as = ProjectedAs::Curve);
 
 /// projectEdge() of a part in several solids, each with any of the edge's
 /// pieces. Where no edge goes by the name, the edges between faces that took
@@ -41,6 +52,7 @@ std::shared_ptr<draft::DraftEntity> projectEdge(const topo::Solid& solid, const 
 std::shared_ptr<draft::DraftEntity> projectEdge(const std::vector<const topo::Solid*>& solids,
                                                 const std::string& edge,
                                                 const draft::SketchPlane& plane,
-                                                std::string* why = nullptr);
+                                                std::string* why = nullptr,
+                                                ProjectedAs as = ProjectedAs::Curve);
 
 }  // namespace hz::model

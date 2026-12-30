@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "../ProfileCurves.h"
+#include "../SketchSplines.h"
 #include "../exactboolean/Places.h"
 #include "horizon/drafting/DraftArc.h"
 #include "horizon/drafting/DraftCircle.h"
@@ -86,128 +87,30 @@ PathCurve spline(std::vector<Vec3> points, std::vector<double> weights, std::vec
     return curve;
 }
 
-/// A control point times its weight, and that.
-struct Weighted {
-    Vec2 at;
-    double weight = 1.0;
-
-    Weighted operator+(const Weighted& o) const { return {at + o.at, weight + o.weight}; }
-    Weighted operator*(double by) const { return {at * by, weight * by}; }
-};
-
-/// A cubic B-spline.
-struct Uniform {
-    std::vector<Weighted> points;
-    std::vector<double> knots;
-};
-
-/// The uniform cubic B-spline of @p points. Where three of them are one place at an end, it runs
-/// straight from there over its first span, but from a standstill, so that no way can be told
-/// there. That span is as long a line gone along evenly here, at the speed that it ends with: a
-/// third as long as the others. Its knot after is there twice.
-Uniform uniformOf(std::vector<Weighted> points, bool isClosed) {
-    const auto place = [](const Weighted& point) { return point.at / point.weight; };
-    double length = 0.0;
-    for (std::size_t i = 1; i < points.size(); ++i) {
-        length += place(points[i]).distanceTo(place(points[i - 1]));
+/// @p part of a spline.
+PathCurve curveOf(const SplinePart& part) {
+    const std::vector<Vec3>& points = part.curve.controlPoints();
+    if (part.curve.degree() == 1) {
+        return line(flat(points.front()), flat(points.back()), part.source);
     }
-    const double near = std::min(kSketchJoin, 1e-6 * length);
-    const auto isAt = [&](std::size_t i, std::size_t j) {
-        return place(points[i]).distanceTo(place(points[j])) <= near;
-    };
-    const auto isThrice = [&](bool atEnd, std::size_t times) {
-        const std::size_t last = points.size() - 1;
-        for (std::size_t i = 1; i < times; ++i) {
-            if (!(atEnd ? isAt(last, last - i) : isAt(0, i))) return false;
-        }
-        return true;
-    };
-    if (!isClosed) {  // four times is a stop of no length
-        while (points.size() > 4 && isThrice(false, 4)) points.erase(points.begin());
-        while (points.size() > 4 && isThrice(true, 4)) points.pop_back();
-    }
-    const std::size_t n = points.size();
-    const bool isFirst = !isClosed && isThrice(false, 3), isLast = !isClosed && isThrice(true, 3);
-    Uniform made;
-    // The points of the first span, and the first of the next, as if the knots were 0, 1, 2 and on
-    // from where the first span ends: for the last, the same counted back.
-    const auto evenly = [](const Weighted& b, const Weighted& c, const Weighted& d) {
-        const Weighted end = (b + c * 4.0 + d) * (1.0 / 6.0), way = (d + b * -1.0) * 0.5;
-        return std::vector<Weighted>{end + way * (-1.0 / 3.0), end + way * (-2.0 / 9.0),
-                                     end + way * (-1.0 / 9.0), c * (2.0 / 3.0) + d * (1.0 / 3.0)};
-    };
-    const auto knot = [](std::size_t i) { return static_cast<double>(i); };
-    if (isFirst) {
-        made.points = evenly(points[1], points[2], points[3]);
-        made.knots = {4 - 1.0 / 3, 4 - 1.0 / 3, 4 - 1.0 / 3, 4 - 1.0 / 3, 4};
-    } else {
-        made.knots = {0, 1, 2, 3};
-    }
-    for (std::size_t i = isFirst ? 3 : 0; i + (isLast ? 3 : 0) < n; ++i) {
-        made.points.push_back(points[i]);
-    }
-    for (std::size_t i = 4; i + 1 <= n; ++i) made.knots.push_back(knot(i));
-    if (isLast) {
-        std::vector<Weighted> last = evenly(points[n - 2], points[n - 3], points[n - 4]);
-        made.points.insert(made.points.end(), last.rbegin(), last.rend());
-        const double end = knot(n - 1) + 1.0 / 3.0;
-        made.knots.insert(made.knots.end(), {knot(n - 1), end, end, end, end});
-    } else {
-        for (std::size_t i = n; i < n + 4; ++i) made.knots.push_back(knot(i));
-    }
-    return made;
+    return spline(points, part.curve.weights(), part.curve.knots(), part.curve.degree(),
+                  part.source);
 }
 
-/// The curves of @p drawn: the B-spline that DraftSpline::evaluate() runs along, uniform and cubic,
-/// or where it has too few points for one the lines between them.
+/// The curves of @p drawn.
 std::vector<PathCurve> curvesOf(const draft::DraftSpline& drawn, const std::string& source) {
-    const std::vector<Vec2>& given = drawn.controlPoints();
-    const std::size_t n = given.size();
     std::vector<PathCurve> curves;
-    if (n < (drawn.closed() ? 3U : 4U)) {
-        for (std::size_t i = 0; i + 1 < n; ++i) {
-            curves.push_back(line(given[i], given[i + 1], source + "." + std::to_string(i)));
-        }
-        return curves;
+    for (const SplinePart& part : pathPartsOf(drawn, source)) curves.push_back(curveOf(part));
+    if (drawn.closed() && curves.back().kind == PathCurve::Kind::Spline) {
+        curves.back().to = curves.back().from;
     }
-    std::vector<Weighted> points;
-    for (std::size_t i = 0; i < n + (drawn.closed() ? 3 : 0); ++i) {
-        const double weight = i % n < drawn.weights().size() ? drawn.weights()[i % n] : 1.0;
-        if (!(weight > 0.0 && std::isfinite(weight))) {
-            throw Refusal{"a spline of the path has a point with a weight that is not above zero"};
-        }
-        points.push_back({given[i % n] * weight, weight});
-    }
-    Uniform uniform = uniformOf(std::move(points), drawn.closed());
-    std::vector<Vec3> places;
-    std::vector<double> weights;
-    for (const Weighted& point : uniform.points) {
-        const Vec2 at = point.at / point.weight;
-        places.emplace_back(at.x, at.y, 0.0);
-        weights.push_back(point.weight);
-    }
-    curves.push_back(
-        spline(std::move(places), std::move(weights), std::move(uniform.knots), 3, source));
-    if (drawn.closed()) curves.back().to = curves.back().from;
     return curves;
 }
 
-/// The whole of @p drawn, from an end of its long axis on, as four parabolas.
+/// What is drawn of @p drawn, a whole one from an end of its long axis on.
 PathCurve curveOf(const draft::DraftEllipse& drawn, const std::string& source) {
-    const double c = std::cos(drawn.rotation()), s = std::sin(drawn.rotation());
-    const Vec2 a = Vec2(c, s) * drawn.semiMajor(), b = Vec2(-s, c) * drawn.semiMinor();
-    std::vector<Vec3> points;
-    std::vector<double> weights;
-    const std::vector<Vec2> corners = {{1, 0},   {1, 1},  {0, 1},  {-1, 1}, {-1, 0},
-                                       {-1, -1}, {0, -1}, {1, -1}, {1, 0}};
-    for (std::size_t i = 0; i < corners.size(); ++i) {
-        const Vec2 at = drawn.center() + a * corners[i].x + b * corners[i].y;
-        points.emplace_back(at.x, at.y, 0.0);
-        weights.push_back(i % 2 == 1 ? std::sqrt(0.5) : 1.0);
-    }
-    PathCurve curve = spline(std::move(points), std::move(weights),
-                             {0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 4}, 2, source);
-    curve.to = curve.from;
+    PathCurve curve = curveOf(SplinePart{splineOf(drawn), source});
+    if (drawn.isWhole()) curve.to = curve.from;
     return curve;
 }
 

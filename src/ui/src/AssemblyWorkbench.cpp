@@ -45,6 +45,7 @@
 #include "horizon/modeling/EdgeProjection.h"
 #include "horizon/modeling/MateGeometry.h"
 #include "horizon/modeling/Naming.h"
+#include "horizon/modeling/PartPicks.h"
 #include "horizon/topology/Solid.h"
 #include "horizon/ui/AssemblyTreePanel.h"
 #include "horizon/ui/FeatureForm.h"
@@ -966,24 +967,9 @@ void AssemblyWorkbench::onAddMate() {
                 kind + QLatin1Char(':') + QString::fromStdString(name));
         };
         if (const topo::Solid* solid = comp.solid()) {
-            std::set<std::string> seen;
-            for (const auto& face : solid->faces()) {
-                if (!face.topoId.isValid()) continue;
-                const std::string logical = model::logicalFace(face.topoId.tag());
-                if (!seen.insert(logical).second) continue;
-                if (const auto frame = model::MateGeometry::frameForFace(face)) {
-                    add(*frame, QStringLiteral("face"), logical);
-                }
-            }
-            seen.clear();
-            for (const auto& edge : solid->edges()) {
-                if (!edge.topoId.isValid()) continue;
-                if (edge.topoId.tag().find("/seam:") != std::string::npos) continue;
-                const std::string whole = model::wholeEdgeName(edge.topoId.tag());
-                if (!seen.insert(whole).second) continue;
-                if (const auto frame = model::MateGeometry::frameForEdge(*solid, whole)) {
-                    add(*frame, QStringLiteral("edge"), whole);
-                }
+            for (const model::MatePick& pick : model::matePicks(*solid)) {
+                add(pick.frame, pick.isEdge ? QStringLiteral("edge") : QStringLiteral("face"),
+                    pick.name);
             }
         }
         if (comp.resolvedPart) {

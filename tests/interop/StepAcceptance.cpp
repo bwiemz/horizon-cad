@@ -54,6 +54,9 @@ std::string exactNoteOf(const doc::Document& part) {
         case doc::ExactNoteKind::Disagrees:
             kind = "exact form disagrees with its facets";
             break;
+        case doc::ExactNoteKind::ImportedInFlatFaces:
+            kind = "imported in flat faces";
+            break;
     }
     return std::string(kind) + ": " + part.exactNote();
 }

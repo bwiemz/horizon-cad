@@ -121,6 +121,9 @@ struct Face {
     /// available to feature recognition — a single facet can still answer
     /// "I am part of a cylinder of radius r about this axis", which is what
     /// assembly mates and radial dimensions need from one pick.
+    ///
+    /// A face with an exact plane has one where it is a flat face of an import
+    /// that could not be read exactly (model::exact::flatForm).
     std::shared_ptr<geo::NurbsSurface> analyticSurface;
 
     /// The face's exact surface, or null. The outward normal is `du x dv` of it, negated when

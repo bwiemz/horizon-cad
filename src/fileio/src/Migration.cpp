@@ -271,7 +271,13 @@ std::optional<std::string> roundedOff(const Feature& feature) {
 /// Whether @p feature leaves the part it is in in facets, in this build as before.
 bool leavesFacets(const Feature& feature) {
     const auto* imported = dynamic_cast<const doc::ImportedBodyFeature*>(&feature);
-    return imported != nullptr && !imported->note().empty();
+    return imported != nullptr && !imported->isReadExactly() && !imported->isInFlatFaces();
+}
+
+/// Whether @p feature is an import in flat faces, which left the part it is in in facets.
+bool isInFlatFaces(const Feature& feature) {
+    const auto* imported = dynamic_cast<const doc::ImportedBodyFeature*>(&feature);
+    return imported != nullptr && imported->isInFlatFaces();
 }
 
 /// Whether @p feature is a loft or a sweep.
@@ -291,13 +297,14 @@ bool reworksFaces(const Feature& feature) {
 bool wasDoneOnFacets(const Feature& feature, int fileVersion) {
     return (fileVersion <= kLastFormatBlendedInFacets && feature.blends()) ||
            (fileVersion <= kLastFormatShelledInFacets && reworksFaces(feature)) ||
-           (fileVersion <= kLastFormatLoftedInFacets && isLofted(feature));
+           (fileVersion <= kLastFormatLoftedInFacets &&
+            (isLofted(feature) || isInFlatFaces(feature)));
 }
 
 /// Whether the part of @p tree, in facets when its file of format @p fileVersion was written, is
 /// round now: a part of format 32 was in facets from its first Boolean on, or anything else done to
 /// it, one of 33 from its first blend, shell or draft, and one of 34 from its first shell or draft,
-/// and any of them, as one of 35, from its first loft or sweep.
+/// and any of them, as one of 35, from its first loft or sweep, or import that is not exact.
 bool isRoundNow(const doc::FeatureTree& tree, int fileVersion) {
     bool inFacets = fileVersion <= kLastFacetedFormat;
     bool first = true;

@@ -4,6 +4,8 @@
 #include <cmath>
 #include <vector>
 
+#include "horizon/geometry/curves/AnalyticCurves.h"
+#include "horizon/geometry/curves/Curve3.h"
 #include "horizon/geometry/curves/NurbsCurve.h"
 #include "horizon/math/Vec3.h"
 #include "horizon/modeling/Naming.h"
@@ -64,6 +66,13 @@ bool DrawingDimensioner::isStraight(const topo::Solid& solid, const std::string&
         }
         ends.push_back(he->origin->point);
         ends.push_back(he->twin->origin->point);
+        // Between them too, where it has a curve that says what it is there: a whole circle's ends
+        // are one point.
+        if (e.exactCurve == nullptr || e.exactCurve->kind() == geo::CurveKind::Line) continue;
+        for (const double part : {0.2, 0.4, 0.6, 0.8}) {
+            ends.push_back(
+                e.exactCurve->evaluate(e.curveStart + part * (e.curveEnd - e.curveStart)));
+        }
     }
     if (ends.empty()) return false;
     // The line through the two ends farthest apart; every end on it.
@@ -126,16 +135,23 @@ bool DrawingDimensioner::measureRadius(const topo::Solid& solid, const topo::Top
                                        double& outRadius) {
     if (!edgeId.isValid()) return false;
 
-    // Prefer the ideal curve the edge approximates over its own geometry: a
-    // faceted rim's edges are chords, and the arc they stand in for is what
-    // carries the radius a radial dimension is asking for.
-    const geo::NurbsCurve* curve = nullptr;
-    for (const topo::Edge& e : solid.edges()) {
-        if (!(e.topoId == edgeId)) continue;
-        curve = e.analyticCurve ? e.analyticCurve.get() : e.curve.get();
-        break;
+    const auto edge = std::find_if(solid.edges().begin(), solid.edges().end(),
+                                   [&](const topo::Edge& e) { return e.topoId == edgeId; });
+    if (edge == solid.edges().end()) return false;
+    if (const auto* circle = dynamic_cast<const geo::CircleCurve*>(edge->exactCurve.get())) {
+        outRadius = circle->radius();
+        return true;
     }
-    if (curve == nullptr) return false;
+    // Else its exact curve's, a spline that may go round one. A straight edge may be a chord of a
+    // faceted rim: the arc it stands in for is what carries the radius a radial dimension is asking
+    // for.
+    const geo::NurbsCurve* nurbs =
+        edge->analyticCurve ? edge->analyticCurve.get() : edge->curve.get();
+    const bool isExact =
+        edge->exactCurve != nullptr && edge->exactCurve->kind() != geo::CurveKind::Line;
+    if (!isExact && nurbs == nullptr) return false;
+    const double t0 = isExact ? edge->curveStart : nurbs->tMin();
+    const double t1 = isExact ? edge->curveEnd : nurbs->tMax();
 
     // Sample the curve and fit a circle through three spread samples, then
     // verify every sample sits on it — that separates true circles/arcs from
@@ -143,11 +159,9 @@ bool DrawingDimensioner::measureRadius(const topo::Solid& solid, const topo::Top
     constexpr int kSamples = 16;
     std::vector<math::Vec3> pts;
     pts.reserve(kSamples);
-    const double t0 = curve->tMin();
-    const double t1 = curve->tMax();
     for (int i = 0; i < kSamples; ++i) {
         const double t = t0 + (t1 - t0) * (static_cast<double>(i) / (kSamples - 1));
-        pts.push_back(curve->evaluate(t));
+        pts.push_back(isExact ? edge->exactCurve->evaluate(t) : nurbs->evaluate(t));
     }
 
     const math::Vec3& a = pts[0];

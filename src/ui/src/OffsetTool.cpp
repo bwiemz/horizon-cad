@@ -224,8 +224,10 @@ std::shared_ptr<draft::DraftEntity> OffsetTool::computeOffset() const {
         double newMinor = ellipse->semiMinor() + side * dist;
         if (newMajor < 0.01) newMajor = 0.01;
         if (newMinor < 0.01) newMinor = 0.01;
-        return std::make_shared<draft::DraftEllipse>(ellipse->center(), newMajor, newMinor,
-                                                     ellipse->rotation());
+        auto beside = std::make_shared<draft::DraftEllipse>(ellipse->center(), newMajor, newMinor,
+                                                            ellipse->rotation());
+        beside->setPart(ellipse->start(), ellipse->sweep());
+        return beside;
     }
 
     return nullptr;

@@ -25,6 +25,7 @@
 #include "horizon/math/CharConv.h"
 #include "horizon/math/ModelTolerance.h"
 #include "horizon/math/Vec2.h"
+#include "horizon/modeling/BooleanOp.h"
 #include "horizon/modeling/PrimitiveFactory.h"
 #include "horizon/modeling/SolidSewer.h"
 #include "horizon/topology/ExactTolerance.h"
@@ -293,7 +294,10 @@ constexpr double kOffSurfaceOfSize = 5e-5;
 
 class SurfaceMap {
 public:
-    explicit SurfaceMap(const geo::NurbsSurface& s) : m_s(s), m_size(sizeOf(s)) {}
+    /// @p off is how far off it a point may be and still be found on it, where that is more than
+    /// uvOf() allows of itself.
+    explicit SurfaceMap(const geo::NurbsSurface& s, double off = 0.0)
+        : m_s(s), m_size(sizeOf(s)), m_off(off) {}
 
     const geo::NurbsSurface& surface() const { return m_s; }
     /// How exactly a point is found on it (uvOf): a ten-millionth of its
@@ -317,10 +321,11 @@ public:
         // keep an edge to its surface. In the external corpus most files'
         // edges lie up to 4.6 micrometres off; IronCAD's impeller's, 20
         // micrometres off surfaces 600 mm across, though it says it is
-        // accurate to a micrometre. Never a thousandth of its size.
-        const double onIt =
-            std::max(1e-6 * m_size, std::min(std::max(kOffSurface, kOffSurfaceOfSize * m_size),
-                                             1e-3 * std::max(m_size, 1e-300)));
+        // accurate to a micrometre. Never a thousandth of its size, but where
+        // the caller allows it.
+        const double onIt = std::max({m_off, 1e-6 * m_size,
+                                      std::min(std::max(kOffSurface, kOffSurfaceOfSize * m_size),
+                                               1e-3 * std::max(m_size, 1e-300))});
         UV best = m_s.locate(p);
         const double tol = 1e-7 * std::max(m_size, 1e-300);
         if (miss(best) > tol && miss(best) > onIt) {
@@ -378,6 +383,7 @@ public:
 private:
     const geo::NurbsSurface& m_s;
     double m_size;
+    double m_off;
     std::map<Key, std::optional<UV>> m_uv;
 };
 
@@ -1789,12 +1795,50 @@ std::optional<std::vector<std::vector<Vec3>>> offPlaneFacets(
     return facets;
 }
 
+namespace {
+
+/// Whether a face with @p outline and @p holes is flat, for all that its surface @p s is not quite:
+/// they lie in a plane, and the surface strays from that, less than @p off, by no more than they do
+/// from it. Cut on it, a flat face would be dented where its own edges are not.
+bool isMeantFlat(const std::vector<Vec3>& outline, const std::vector<std::vector<Vec3>>& holes,
+                 const geo::NurbsSurface& s, double off) {
+    std::vector<Vec3> points = outline;
+    for (const auto& hole : holes) points.insert(points.end(), hole.begin(), hole.end());
+    if (points.size() < 3) return false;
+    Vec3 normal(0, 0, 0);
+    math::BoundingBox box;
+    for (std::size_t i = 0; i < outline.size(); ++i) {
+        normal = normal +
+                 (outline[i] - outline[0]).cross(outline[(i + 1) % outline.size()] - outline[0]);
+        box.expand(outline[i]);
+    }
+    const double extent = (box.max() - box.min()).length();
+    if (!(normal.length() > 1e-6 * extent * extent)) return false;
+    normal = normal / normal.length();
+    const auto fromPlane = [&](const Vec3& p) { return std::abs((p - outline[0]).dot(normal)); };
+    if (std::any_of(points.begin(), points.end(),
+                    [&](const Vec3& p) { return fromPlane(p) > 1e-6 * extent; })) {
+        return false;
+    }
+    double strays = 0.0;
+    for (const auto& row : s.controlPoints()) {
+        for (const auto& p : row) strays = std::max(strays, fromPlane(p));
+    }
+    if (strays > off) return false;
+    return std::any_of(points.begin(), points.end(), [&](const Vec3& p) {
+        const auto [u, v] = s.locate(p);
+        return 2.0 * s.evaluateWithDerivatives(u, v).point.distanceTo(p) >= strays;
+    });
+}
+
+}  // namespace
+
 namespace detail {
 
 bool cutAsImported(const Face& face, const std::function<std::vector<Vec3>(const HalfEdge*)>& along,
                    double size, double maxAngle, double tolerance,
                    std::vector<SolidSewer::InputFace>& faces, std::vector<std::string>& outlined,
-                   std::string& error) {
+                   std::string& error, double off) {
     const auto outer = loopOf(face.outerLoop);
     if (outer.empty()) {
         error = "a face has no boundary";
@@ -1823,9 +1867,12 @@ bool cutAsImported(const Face& face, const std::function<std::vector<Vec3>(const
         }
     }
     const bool curved = surface != nullptr && !isFlat(*surface);
+    SolidSewer::InputFace f;
+    f.points = polygon(outer);
+    for (const auto& loop : inner) f.holes.push_back(polygon(loop));
 
-    if (curved) {
-        SurfaceMap map(*surface);
+    if (curved && !(off > 0.0 && isMeantFlat(f.points, f.holes, *surface, off))) {
+        SurfaceMap map(*surface, off);
         const auto edgesOf = [&along](const std::vector<const HalfEdge*>& loop) {
             std::vector<std::vector<Vec3>> edges;
             edges.reserve(loop.size());
@@ -1834,11 +1881,11 @@ bool cutAsImported(const Face& face, const std::function<std::vector<Vec3>(const
         };
         const auto emit = [&](std::vector<std::vector<Vec3>> facets) {
             for (size_t k = 0; k < facets.size(); ++k) {
-                SolidSewer::InputFace f;
-                f.points = std::move(facets[k]);
-                nameFacet(f, face, k);
-                f.analyticSurface = surface;
-                faces.push_back(std::move(f));
+                SolidSewer::InputFace facet;
+                facet.points = std::move(facets[k]);
+                nameFacet(facet, face, k);
+                facet.analyticSurface = surface;
+                faces.push_back(std::move(facet));
             }
         };
         const auto edges = edgesOf(outer);
@@ -1887,9 +1934,6 @@ bool cutAsImported(const Face& face, const std::function<std::vector<Vec3>(const
             }
         }
     }
-    SolidSewer::InputFace f;
-    f.points = polygon(outer);
-    for (const auto& loop : inner) f.holes.push_back(polygon(loop));
     f.topoId = face.topoId;
     f.alsoNamed = face.alsoNamed;
     if (!curved) {
@@ -1927,7 +1971,7 @@ bool describedByCurves(const topo::Solid& solid) {
                        [](const Edge& e) { return e.curve && e.curve->degree() > 1; });
 }
 
-FacetedSolid facetCurved(const topo::Solid& exact, double maxAngle) {
+FacetedSolid facetCurved(const topo::Solid& exact, double maxAngle, double offOfSize) {
     FacetedSolid result;
     // A face with no carrier is cut below as flat, its outline: where it is not, there is
     // nothing to cut it on, and its corners (two, on an exact cylinder's side) are no outline of
@@ -1994,13 +2038,30 @@ FacetedSolid facetCurved(const topo::Solid& exact, double maxAngle) {
         return s;
     };
 
+    // Its size by its edges, not by its corners: a cylinder has two, a height apart.
+    double offSurface = 0.0;
+    if (offOfSize > 0.0) {
+        math::BoundingBox box;
+        for (const auto& [edge, points] : samples) {
+            for (const Vec3& p : points) box.expand(p);
+        }
+        if (box.isValid()) offSurface = offOfSize * (box.max() - box.min()).length();
+    }
+
+    const auto cancelled = [&result] {
+        if (!BooleanCancellation::requested()) return false;
+        result.error = "cancelled";
+        return true;
+    };
     std::vector<SolidSewer::InputFace> faces;
     for (const auto& face : exact.faces()) {
-        if (!cutAsImported(face, along, size, maxAngle, 0.0, faces, result.outlined,
-                           result.error)) {
+        if (cancelled()) return result;
+        if (!cutAsImported(face, along, size, maxAngle, 0.0, faces, result.outlined, result.error,
+                           offSurface)) {
             return result;
         }
     }
+    if (cancelled()) return result;
 
     auto solid = SolidSewer::sew(faces);
     if (solid == nullptr || !solid->checkManifold()) {

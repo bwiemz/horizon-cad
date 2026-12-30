@@ -1723,14 +1723,15 @@ TEST(Migration, ACoarseRodOfAPartThatWasInFacetsIsSaidToBeRoundNow) {
     for (const int version : {31, 32, 33, 34}) EXPECT_EQ(said(drafted, version), flats) << version;
     EXPECT_EQ(said(drafted, 35), none);
 
-    // An import with no exact form leaves the part in facets still, whatever is done to it before
-    // or after.
-    drafted.featureTree().addFeature(hz::in_facets::imported(Vec3(80, 0, 0)));
+    // An import that is not read exactly left the part in facets up to format 35, whatever was done
+    // to it before or after. It is in flat faces since.
+    drafted.featureTree().addFeature(hz::in_facets::importedFlat(Vec3(80, 0, 0)));
     ASSERT_TRUE(drafted.rebuildModel()) << drafted.lastBuildMessage();
-    EXPECT_EQ(drafted.exactSolid(), nullptr);
+    EXPECT_NE(drafted.exactSolid(), nullptr) << drafted.exactNote();
     for (const int version : {31, 32, 33, 34, 35}) {
-        EXPECT_EQ(said(drafted, version), none) << version;
+        EXPECT_EQ(said(drafted, version), flats) << version;
     }
+    EXPECT_EQ(said(drafted, 36), none);
 
     // A loft left it in facets up to format 35, and with it the blend after it, but not what is
     // drawn by the build alone.
@@ -1744,21 +1745,38 @@ TEST(Migration, ACoarseRodOfAPartThatWasInFacetsIsSaidToBeRoundNow) {
     EXPECT_EQ(said(lofted, 35), none);
 }
 
-// A part with an import that has no exact form is in facets still, and a blend of it is made on
-// them: it rounds the chord it did.
-TEST(Migration, ABlendOnFacetsStaysOnItsChord) {
-    Document doc;
-    doc.setType(DocumentType::Part);
-    doc.featureTree().addFeature(cylinderAt("post", 5, 10, Vec3(0, 0, 0), BodyOperation::NewBody));
-    doc.featureTree().addFeature(hz::in_facets::imported(Vec3(20, 0, 0)));
-    const std::string chord = "post/edge:side|top/chord:3";
-    doc.featureTree().addFeature(
-        std::make_unique<ChamferFeature>(std::vector<TopologyID>{TopologyID::fromTag(chord)}, 0.2));
-    Opened opened = openText(asFormat(doc, 33));
-    ASSERT_TRUE(opened.doc->rebuildModel()) << opened.doc->lastBuildMessage();
-    EXPECT_EQ(opened.doc->exactSolid(), nullptr);
-    EXPECT_TRUE(opened.doc->leftOut().empty()) << joined(opened.doc->leftOut());
-    EXPECT_EQ(kept(*opened.doc, 2), std::vector<std::string>{chord});
+// A part with an import that is not read exactly was in facets up to format 35, and is exact since
+// (stage 7, Task 13): a blend of a chord of a round edge beside it is of the whole edge now, and is
+// said to be, and one of an edge of the import's own is where it was.
+TEST(Migration, ABlendBesideAnImportInFlatFacesIsOfTheWholeEdge) {
+    for (const int format : {33, 35}) {
+        SCOPED_TRACE(format);
+        Document doc;
+        doc.setType(DocumentType::Part);
+        doc.featureTree().addFeature(
+            cylinderAt("post", 5, 10, Vec3(0, 0, 0), BodyOperation::NewBody));
+        doc.featureTree().addFeature(hz::in_facets::importedFlat(Vec3(20, 0, 0)));
+        ASSERT_TRUE(doc.rebuildModel()) << doc.lastBuildMessage();
+        const std::string import = doc.featureTree().feature(1)->featureID();
+        std::string own;
+        for (const auto& edge : doc.exactSolid()->edges()) {
+            const std::string& tag = edge.topoId.tag();
+            if (own.empty() && tag.rfind(import + "/", 0) == 0) own = tag;
+        }
+        ASSERT_FALSE(own.empty());
+        doc.featureTree().addFeature(std::make_unique<ChamferFeature>(
+            std::vector<TopologyID>{TopologyID::fromTag("post/edge:side|top/chord:3")}, 0.2));
+        doc.featureTree().addFeature(std::make_unique<ChamferFeature>(
+            std::vector<TopologyID>{TopologyID::fromTag(own)}, 0.2));
+        Opened opened = openText(asFormat(doc, format));
+        ASSERT_TRUE(opened.doc->rebuildModel()) << opened.doc->lastBuildMessage();
+        EXPECT_NE(opened.doc->exactSolid(), nullptr) << opened.doc->exactNote();
+        EXPECT_EQ(opened.doc->leftOut(),
+                  std::vector<std::string>{"feature 3 (Chamfer): an edge it bevels is all of "
+                                           "post/edge:side|top now, one chord of it before"});
+        EXPECT_EQ(kept(*opened.doc, 2), std::vector<std::string>{"post/edge:side|top"});
+        EXPECT_EQ(kept(*opened.doc, 3), std::vector<std::string>{own});
+    }
 }
 
 // ---------------------------------------------------------------------------

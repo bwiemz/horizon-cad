@@ -114,9 +114,9 @@ public:
     const io::DrawingDocumentSpec* specOf(const doc::Document* document) const;
     /// Its views as last drawn; null for a document that is not a sheet.
     const model::Drawing* drawnViews(const doc::Document* document) const;
-    /// What it is drawn from: its part's solid, or its assembly's gathered,
-    /// for naming and measuring edges. Null, with why.
-    const topo::Solid* solidOf(doc::Document& document, std::string* error);
+    /// What it is drawn of: its part, or its assembly's components, for naming
+    /// and measuring edges. Null, with why.
+    const model::DrawnBodies* bodiesOn(doc::Document& document, std::string* error);
     /// Its part's hole features, for their callouts: none for an assembly's.
     /// Null, with why, when the part cannot be read.
     const std::vector<io::HoleNote>* holesOf(doc::Document& document, std::string* error);
@@ -230,40 +230,22 @@ private:
         bool viewsBehind = false;
     };
     /// What a sheet is drawn from (Phase 150): a part's solid, or an
-    /// assembly's components gathered into one, with its parts list and a
-    /// balloon for each part. Its own copy of them: a sheet keeps it until
-    /// one of its files changes, not re-reading its parts on every edit, and
-    /// a part's tab may rebuild meanwhile.
+    /// assembly's components, with its parts list and a balloon for each part. Its own copy of
+    /// them: a sheet keeps it until one of its files changes, not re-reading its parts on every
+    /// edit, and a part's tab may rebuild meanwhile.
     struct Source {
-        /// What the views are drawn from: a part's faceted solid; or, where it has an exact
-        /// part, that cut for a sheet whose largest scale is `scale`
-        /// (io::DrawingDocumentIO::cutForSheet; stage 3); or an assembly's components
-        /// gathered, each its part, so cut where it has an exact one (io::AssemblySheet;
-        /// stage 5).
-        std::unique_ptr<topo::Solid> solid;
-        /// Where the part has an exact part, its own copy of it; for an assembly with a part that
-        /// has one, its parts and where each goes. `solid` is cut again from it for a sheet at
-        /// another scale. Both null otherwise.
-        std::shared_ptr<const topo::Solid> exact;
-        std::shared_ptr<const io::AssemblySheet> assembly;
-        /// Whether `solid` is cut, for `scale`.
-        bool cut() const { return exact != nullptr || assembly != nullptr; }
-        /// Where it is cut: the part's faceted solid, or the components' gathered, which chooses
-        /// the scale of a sheet laid out anew, as before. Null otherwise.
-        std::shared_ptr<const topo::Solid> faceted;
-        double scale = 0.0;  ///< the largest view scale `solid` was cut for; 0 when not cut
-        /// The scale the standard layout of `faceted` chose, and for which paper, title block
-        /// and gap (its width, height and margin, the block's height, the gap): a sheet laid out
-        /// anew asks it again at every edit.
-        mutable std::optional<std::pair<std::array<double, 5>, double>> laidOut;
+        /// A part's exact solid, or its faceted one where it has none; an assembly's components',
+        /// each a solid where it goes (io::AssemblySheet).
+        std::vector<std::shared_ptr<const topo::Solid>> solids;
+        /// Those, as what the views are drawn of: it keeps the views made.
+        model::DrawnBodies bodies{std::vector<const topo::Solid*>{}};
         model::PartsList partsList;
         /// A component's name prefix, and its item number.
         std::vector<std::pair<std::string, int>> balloons;
         std::vector<std::string> files;  ///< every file it was read from
         std::vector<uint64_t> missing;   ///< components with no part to draw
-        /// An assembly's parts that could not be cut for the sheet and are drawn from the facets
-        /// they are modelled in: which, and why.
-        std::vector<std::string> coarse;
+        /// An assembly's parts that have no form to draw: which, and why.
+        std::vector<std::string> undrawn;
         /// A part's hole features, for its holes' callouts; none for an
         /// assembly.
         std::vector<io::HoleNote> holes;
@@ -293,22 +275,12 @@ private:
     void reportRead(const QString& fileName, const std::vector<std::string>& leftOut,
                     std::vector<std::string> notDrawn);
     /// What the sheet @p spec describes (of a part, or an assembly, at spec.partPath) is
-    /// drawn from, as it is now: an exact part cut for the sheet's largest scale. Null, with the
-    /// reason, when it cannot be read or cut. The names @p spec has from an older
-    /// part format are read as the part has them now (io::DrawingDocumentIO::readFormerNames).
+    /// drawn from, as it is now. Null, with the reason, when it cannot be read. The names @p spec
+    /// has from an older part format are read as the part has them now, and those of an older
+    /// sheet's lines as its outlines (io::DrawingDocumentIO::readFormerNames, readFormerLines).
     std::shared_ptr<const Source> sourceOf(io::DrawingDocumentSpec& spec, std::string* error);
-    /// @p sheet's source: the one it keeps, cut again from its exact part where the sheet's
-    /// largest scale has changed, or read now and kept.
+    /// @p sheet's source: the one it keeps, or read now and kept.
     std::shared_ptr<const Source> sourceFor(Sheet& sheet, std::string* error);
-    /// The largest scale a sheet of @p spec draws @p source's part at
-    /// (io::DrawingDocumentIO::sheetScale): for a sheet laid out anew, the scale its faceted part's
-    /// layout chooses, asked once for each paper, title block and gap. Only for a source with an
-    /// exact part.
-    static double scaleOf(const io::DrawingDocumentSpec& spec, const Source& source);
-    /// @p from with its exact part cut for a sheet whose largest scale is @p scale: a new source,
-    /// all else @p from's. Null, with the reason, when it cannot be cut.
-    static std::shared_ptr<const Source> cutFor(const Source& from, double scale,
-                                                std::string* error);
     /// @p sheet's title block with the room its parts list takes: what its
     /// views are laid out and placed around.
     static model::TitleBlock roomFor(const Sheet& sheet);

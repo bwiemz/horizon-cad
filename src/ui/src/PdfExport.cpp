@@ -6,6 +6,7 @@
 #include <QFontMetricsF>
 #include <QPageSize>
 #include <QPainter>
+#include <QPainterPath>
 #if QT_CONFIG(pdf)
 #include <QPdfWriter>
 #endif
@@ -79,6 +80,16 @@ bool exportPdf(const QString& path, const draft::PlotScene& scene, const draft::
                 pen.setDashPattern(pattern);
             }
             painter.setPen(pen);
+            if (!stroke.cubics.empty()) {
+                QPainterPath path(dots(stroke.cubics.front()));
+                for (size_t i = 0; i + 3 < stroke.cubics.size(); i += 3) {
+                    path.cubicTo(dots(stroke.cubics[i + 1]), dots(stroke.cubics[i + 2]),
+                                 dots(stroke.cubics[i + 3]));
+                }
+                if (stroke.closed) path.closeSubpath();
+                painter.drawPath(path);
+                continue;
+            }
             QPolygonF polygon;
             polygon.reserve(static_cast<qsizetype>(stroke.points.size()));
             for (const auto& p : stroke.points) polygon.append(dots(p));

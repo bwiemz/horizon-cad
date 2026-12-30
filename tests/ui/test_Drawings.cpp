@@ -986,6 +986,35 @@ TEST(DrawingsTest, ADimensionIsPickedOnAnEdgeAndFollowsThePart) {
     ASSERT_TRUE(waitUntil([&] { return dimensionTexts(*sheet).isEmpty(); }, 5000));
 }
 
+// An edge clicked on the isometric view, which sees all of them aslant, is given the length it has
+// in the part, and not the shorter one drawn there.
+TEST(DrawingsTest, AnEdgeSeenAslantIsGivenItsOwnLength) {
+    QTemporaryDir dir;
+    const QString block = dir.filePath(QStringLiteral("block.hzpart"));
+    saveBlock(block, 10);
+    const hz::model::Drawing layout = layoutOf(block);
+    const hz::model::DrawingView& isometric = layout.views[3];
+    ASSERT_EQ(isometric.kind, hz::model::StandardView::Isometric);
+    // An upright edge: the block's depth, 10.
+    const auto upright = std::find_if(
+        isometric.edges.begin(), isometric.edges.end(), [](const hz::model::ProjectedEdge& e) {
+            return e.visibility == hz::model::ProjectedEdge::Visibility::Visible && !e.covered &&
+                   std::abs(e.a.x - e.b.x) < 1e-9;
+        });
+    ASSERT_NE(upright, isometric.edges.end());
+    ASSERT_NEAR(upright->length(), 10.0 * std::sqrt(2.0 / 3.0), 1e-9);
+    MainWindow w;
+    hz::doc::Document* sheet = drawingOfOpenPart(w, block);
+    ASSERT_NE(sheet, nullptr);
+    ToolDriver drive(w);
+    trigger(w, "action_add_drawing_dimension");
+    drive.click(isometric.toSheet((upright->a + upright->b) * 0.5));
+    ASSERT_TRUE(waitUntil([&] { return !dimensionTexts(*sheet).isEmpty(); }, 5000));
+    const auto& style = sheet->draftDocument().dimensionStyle();
+    EXPECT_EQ(dimensionTexts(*sheet),
+              QStringList{QString::fromStdString(style.formatLength(10.0))});
+}
+
 // A circle clicked is dimensioned by its diameter; a cylinder's centre lines
 // are drawn (a cross on its end, its axis on its sides), and View Properties
 // leaves a view's out.
@@ -1021,16 +1050,16 @@ TEST(DrawingsTest, ACylindersDiameterAndCentreLines) {
         ASSERT_TRUE(form.seen());
     }
     EXPECT_EQ(countOn(*sheet, "CentreLines"), 2u) << "Top's cross left out";
-    const auto hiddenBefore = countOn(*sheet, "Hidden");
-    ASSERT_GT(hiddenBefore, 0u);
+    EXPECT_EQ(countOn(*sheet, "Hidden"), 1u)
+        << "the far half of the lower rim, on the isometric; elsewhere it is behind another line";
     {
         FormFiller form(QStringLiteral("View Properties"),
-                        FormAnswers().choose("view", "1: Front").choose("hidden", "Left out"));
+                        FormAnswers().choose("view", "4: Isometric").choose("hidden", "Left out"));
         trigger(w, "action_view_properties");
         ASSERT_TRUE(form.seen());
     }
-    EXPECT_LT(countOn(*sheet, "Hidden"), hiddenBefore);
-    EXPECT_EQ(countOn(*sheet, "CentreLines"), 2u) << "Front's own switch, not Top's";
+    EXPECT_EQ(countOn(*sheet, "Hidden"), 0u);
+    EXPECT_EQ(countOn(*sheet, "CentreLines"), 2u) << "the isometric's own switch, not Top's";
 }
 
 // ---------------------------------------------------------------------------

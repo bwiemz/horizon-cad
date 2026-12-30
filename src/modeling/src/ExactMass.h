@@ -7,6 +7,7 @@
 
 #include <atomic>
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -141,5 +142,9 @@ struct VolumeSum {
 /// and not at all where it cancels: what an operation left as it was takes no time in what it
 /// changed. Nothing throws.
 VolumeSum sumOfVolumes(const std::vector<Counted>& solids);
+
+/// The area of @p face, which has an exact surface, as measureExact() integrates it, to a billionth
+/// of it; nullopt where it cannot be integrated.
+std::optional<double> exactArea(const topo::Face& face);
 
 }  // namespace hz::model::detail

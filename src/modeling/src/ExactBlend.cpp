@@ -26,6 +26,7 @@
 #include "horizon/math/BoundingBox.h"
 #include "horizon/math/ModelTolerance.h"
 #include "horizon/math/Vec3.h"
+#include "horizon/modeling/FlatFaces.h"
 #include "horizon/topology/ExactTolerance.h"
 #include "horizon/topology/ExactValidator.h"
 #include "horizon/topology/HalfEdge.h"
@@ -472,6 +473,7 @@ BlendResult run(const topo::Solid& part, const std::vector<Chosen>& edges, bool 
             if (!corner.empty()) attempt.result.reason += "; " + corner;
         }
         result = std::move(attempt.result);
+        for (const auto& body : result.bodies) keepRounds(*body, {&part});
     } catch (const Refusal& refusal) {
         result = refused(refusal.why);
     } catch (const std::exception& e) {

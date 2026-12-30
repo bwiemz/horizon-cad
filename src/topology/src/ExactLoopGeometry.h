@@ -85,6 +85,15 @@ public:
     bool selfIntersects(const UvTolerance& tolerance);
     /// Whether the loop and @p other's cross.
     bool crosses(LoopIndex& other, const UvTolerance& tolerance);
+
+    /// A place where the loop and @p other come within @p near of one another, crossing or not;
+    /// nothing where they are apart.
+    std::optional<math::Vec2> meets(LoopIndex& other, double near);
+    /// A place where two of its chords' curves come within @p near of one another that do not
+    /// follow one another, or where the loop crosses itself (selfIntersects); nothing where it
+    /// does neither.
+    std::optional<math::Vec2> meetsItself(double near);
+
     /// Whether @p point is on the @p side of the loop, Inside or Outside, and clear of it.
     bool clearly(math::Containment side, const math::Vec2& point, const UvTolerance& tolerance);
 
@@ -108,6 +117,8 @@ private:
     /// Calls @p look with each stretch whose box meets @p box, once, until it returns true.
     template <class Look>
     bool anyBeside(const UvExtent& box, const Look& look);
+    /// Where the loop is at @p place, in chords from its start.
+    math::Vec2 at(double place) const;
 
     const LoopPolygon& loop_;
     bool finite_ = true;

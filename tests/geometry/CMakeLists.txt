@@ -10,6 +10,7 @@ add_executable(hz_geometry_tests
     test_ToNurbs.cpp
     test_Triangulate2D.cpp
     test_IsoCurve.cpp
+    test_Outline.cpp
     test_SignedDistance.cpp
     test_IntersectionCurve.cpp
     test_IntersectCurveSurface.cpp

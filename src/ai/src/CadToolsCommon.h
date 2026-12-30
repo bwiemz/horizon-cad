@@ -16,6 +16,7 @@
 #include "horizon/ai/ToolRegistry.h"
 #include "horizon/math/Vec2.h"
 #include "horizon/math/Vec3.h"
+#include "horizon/modeling/MateGeometry.h"
 
 namespace hz::doc {
 class Command;
@@ -106,6 +107,8 @@ using Context = std::shared_ptr<CadContext>;
 /// facing +Z, -Z, -Y, +Y, -X, +X), which a model reaches for first.
 std::string faceNameOf(const CadContext& context, const std::string& given);
 
+/// A mate frame's shape, in a word: "plane", "cylinder", "line".
+const char* shapeName(model::MateFrameKind kind);
 /// The solid as a model needs to see it: faces, bodies, volume, extent.
 json solidSummary(const doc::Document& document);
 /// The feature at @p index (as list_features numbers them), or an ArgError.

@@ -6,6 +6,7 @@
 
 #include "horizon/document/AssemblyDocument.h"
 #include "horizon/document/Document.h"
+#include "horizon/document/FeatureTree.h"
 #include "horizon/fileio/ImportReport.h"
 
 namespace hz::topo {
@@ -15,11 +16,12 @@ class Solid;
 namespace hz::io {
 
 /// An imported body as a copy of a document shares it with the document it was copied from (a
-/// rebuild on a worker, ui::RebuildJob): the body as read, which is never changed once read, and
-/// what its read said of it (doc::ImportedBodyFeature::note).
+/// rebuild on a worker, ui::RebuildJob): the body as read, which is never changed once read, what
+/// its read said of it (doc::ImportedBodyFeature::note), and where its flat faces are kept.
 struct SharedImport {
     std::shared_ptr<const topo::Solid> solid;
     std::string note;
+    std::shared_ptr<doc::ImportedBodyFeature::FlatFaces> flat;
 };
 
 /// A document's shared imported bodies, by their feature's ID (doc::Feature::featureID()).

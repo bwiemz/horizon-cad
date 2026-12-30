@@ -159,6 +159,9 @@ public:
     /// Why a part that would be exact is not: an import in it has no exact form. Said while every
     /// feature since made a new body; empty for a part in facets by design.
     const std::string& note() const { return m_note; }
+    /// What there is to say of the imports in the exact part whose faces are flat since they could
+    /// not be read exactly, joined by "; ". Empty without one.
+    const std::string& flatImports() const { return m_flatImports; }
 
 private:
     /// A body that went into the part: a feature's, or a copy of one, or of a body of the part's.
@@ -249,6 +252,7 @@ private:
     std::vector<std::size_t> m_bodyOfShell;
     std::map<std::string, std::vector<std::string>> m_followed;
     std::string m_note;
+    std::string m_flatImports;
 };
 
 }  // namespace hz::doc

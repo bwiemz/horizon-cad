@@ -3,6 +3,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -16,7 +17,9 @@
 
 #include "ExactBooleanCases.h"
 #include "ExactBooleanResults.h"
+#include "exactboolean/Operand.h"
 #include "horizon/geometry/Frame.h"
+#include "horizon/geometry/curves/AnalyticCurves.h"
 #include "horizon/geometry/curves/Curve3.h"
 #include "horizon/math/Mat4.h"
 #include "horizon/math/Vec3.h"
@@ -50,6 +53,35 @@ void loosen(topo::Solid& solid, double off, bool told, std::mt19937& rng) {
     for (topo::Vertex& vertex : solid.vertices()) {
         vertex.tolerance = 2.0 * off;
         vertex.point = vertex.point + randomDirection(rng) * (off * uniform(rng, 0.0, 0.9));
+    }
+}
+
+TEST(ExactBooleanOperands, TheNearestPlaceOnAPartOfAnEllipse) {
+    // The nearest of the whole ellipse may be on the other half of it, where that is no farther
+    // off. The part then has a place of its own that is nearer than its ends.
+    const double wide = 4.0;
+    std::mt19937 rng(3);
+    for (const double thin : {0.5, 1e-2, 1e-4, 1e-6, 1e-8}) {
+        const hz::geo::EllipseCurve ellipse(
+            hz::geo::Frame::fromAxis({0, 0, 0}, {0, 0, 1}, {1, 0, 0}), wide, thin * wide);
+        for (int k = 0; k < 400; ++k) {
+            const double lo = uniform(rng, -7.0, 7.0);
+            const double hi = lo + uniform(rng, 0.1, 6.2);
+            const Vec3 on = ellipse.evaluate(uniform(rng, lo, hi));
+            const Vec3 off(uniform(rng, -1.0, 1.0), uniform(rng, -1.0, 1.0), 0.0);
+            const Vec3 at = on + off * (2.0 * thin * wide);
+            const exact::Nearest found = exact::nearestOn(ellipse, lo, hi, at);
+            EXPECT_GE(found.t, lo);
+            EXPECT_LE(found.t, hi);
+            EXPECT_NEAR((ellipse.evaluate(found.t) - at).length(), found.distance, 1e-15);
+            double least = (on - at).length();
+            for (int i = 0; i <= 2000; ++i) {
+                least =
+                    std::min(least, (ellipse.evaluate(lo + (hi - lo) * i / 2000.0) - at).length());
+            }
+            EXPECT_LE(found.distance, least + 1e-12)
+                << thin << ": " << lo << " to " << hi << " from " << at.x << ", " << at.y;
+        }
     }
 }
 

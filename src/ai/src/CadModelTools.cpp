@@ -45,7 +45,7 @@ const std::vector<std::string>& operations() {
 /// The body operation asked for; by default join when there is a part to
 /// join, else a new body.
 doc::BodyOperation operationOf(const CadContext& context, const json& in) {
-    const std::string fallback = context.document.solid() != nullptr ? "join" : "new";
+    const std::string fallback = context.document.exactOrFacetedSolid() != nullptr ? "join" : "new";
     const std::string name = choice(in, "operation", operations(), fallback);
     return doc::bodyOperationFromName(name).value_or(doc::BodyOperation::NewBody);
 }
@@ -57,7 +57,7 @@ json operationSchema() {
 }
 
 const topo::Solid& solidOf(const CadContext& context) {
-    const topo::Solid* solid = context.document.solid();
+    const topo::Solid* solid = context.document.exactOrFacetedSolid();
     if (solid == nullptr) throw ArgError("the part has no solid yet");
     return *solid;
 }
@@ -153,7 +153,8 @@ ToolResult extrude(const CadContext& context, const json& in) {
     // No part yet: no feature (a part that has some but no solid, unbuilt or
     // failed, is not made blind behind the model's back).
     if ((extent == "through_all" || extent == "through_all_both") &&
-        context.document.featureTree().featureCount() == 0 && context.document.solid() == nullptr) {
+        context.document.featureTree().featureCount() == 0 &&
+        context.document.exactOrFacetedSolid() == nullptr) {
         if (!has(in, "distance")) {
             throw ArgError("there is no part yet for \"" + extent +
                            "\" to go through: a first extrude is blind, so give \"distance\" "

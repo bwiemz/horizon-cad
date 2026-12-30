@@ -129,7 +129,13 @@ static std::string dumpJson(const json& root, int indent) {
 /// are of that. One still from before may be of format 35, too: "formerNames" and "formerName". A
 /// loft says how it goes from section to section, "between": "smooth" or "straight"; one of a part
 /// of 35 or older is straight. Such a part is migrated when it is read. An older build would make
-/// both of facets, a loft straight, and leave a spline out of a sweep's path.
+/// both of facets, a loft straight, and leave a spline out of a sweep's path. An ellipse may be a
+/// part of one, "start" and "sweep", and a spline have a "degree" and "knots" of its own: an older
+/// build would draw all of the one, and another curve for the other. An angle mate says that it
+/// is measured to a round face's own axis, "ownAxes"; one that does not, as each before that, was
+/// measured to one worked out from facets, and is turned to it when its parts are read. An imported
+/// body that could not be read exactly, "exact" false, is in flat faces: an older build would have
+/// the part in facets, or that body exact and without the faces that the part's names are of.
 static constexpr int kFormatVersion = kPartFormat;
 
 /// How a file says @p age of the names it keeps, one from before.
@@ -484,6 +490,10 @@ static json serializeEntity(const draft::DraftEntity& entity) {
             for (double w : spline->weights()) wArray.push_back(w);
             obj["weights"] = wArray;
         }
+        if (spline->hasKnots()) {
+            obj["degree"] = spline->degree();
+            obj["knots"] = spline->knots();
+        }
     } else if (auto* hatch = dynamic_cast<const draft::DraftHatch*>(&entity)) {
         obj["type"] = "hatch";
         obj["pattern"] = static_cast<int>(hatch->pattern());
@@ -500,6 +510,10 @@ static json serializeEntity(const draft::DraftEntity& entity) {
         obj["semiMajor"] = ellipse->semiMajor();
         obj["semiMinor"] = ellipse->semiMinor();
         obj["rotation"] = ellipse->rotation();
+        if (!ellipse->isWhole()) {
+            obj["start"] = ellipse->start();
+            obj["sweep"] = ellipse->sweep();
+        }
     }
 
     return obj;
@@ -1026,12 +1040,14 @@ static json buildDocumentRoot(const doc::Document& doc, bool includeTessellation
             // feature of the same ID, which a damaged file may hold, is written as ever).
             if (shared != nullptr && imported->solid() &&
                 shared
-                    ->emplace(imported->featureID(),
-                              SharedImport{imported->solid(), imported->note()})
+                    ->emplace(
+                        imported->featureID(),
+                        SharedImport{imported->solid(), imported->note(), imported->flatFaces()})
                     .second) {
                 fObj["shared"] = true;
             } else if (imported->solid()) {
                 fObj["step"] = StepFormat::toString({imported->solid().get()});
+                if (!imported->isReadExactly()) fObj["exact"] = false;
             }
         } else if (const auto* datum = dynamic_cast<const doc::DatumFeature*>(feat)) {
             fObj["type"] = "datum";
@@ -1301,14 +1317,19 @@ static std::shared_ptr<draft::DraftEntity> deserializeEntity(
         for (const auto& cp : obj.at("controlPoints")) {
             controlPoints.emplace_back(cp.at("x").get<double>(), cp.at("y").get<double>());
         }
-        auto splineEnt = std::make_shared<draft::DraftSpline>(controlPoints, closed);
-        if (obj.contains("weights")) {
-            std::vector<double> wts;
-            wts.reserve(obj.at("weights").size());
-            for (const auto& w : obj.at("weights")) wts.push_back(w.get<double>());
-            splineEnt->setWeights(wts);
+        std::vector<double> weights;
+        if (obj.contains("weights")) weights = obj.at("weights").get<std::vector<double>>();
+        if (obj.contains("knots")) {
+            const auto degree =
+                static_cast<int>(intField(obj, "degree", 3, 1, draft::DraftSpline::kMaxDegree));
+            entity = draft::DraftSpline::onKnots(controlPoints, weights, degree,
+                                                 obj.at("knots").get<std::vector<double>>());
+            if (!entity) throw std::runtime_error("its knots do not make a curve");
+        } else {
+            auto uniform = std::make_shared<draft::DraftSpline>(controlPoints, closed);
+            if (!weights.empty()) uniform->setWeights(weights);
+            entity = uniform;
         }
-        entity = splineEnt;
     } else if (type == "hatch") {
         std::vector<math::Vec2> boundary;
         for (const auto& pt : obj.at("boundary")) {
@@ -1326,7 +1347,11 @@ static std::shared_ptr<draft::DraftEntity> deserializeEntity(
         double semiMajor = obj.value("semiMajor", 1.0);
         double semiMinor = obj.value("semiMinor", 1.0);
         double rot = obj.value("rotation", 0.0);
-        entity = std::make_shared<draft::DraftEllipse>(center, semiMajor, semiMinor, rot);
+        auto ellipse = std::make_shared<draft::DraftEllipse>(center, semiMajor, semiMinor, rot);
+        if (obj.contains("sweep")) {
+            ellipse->setPart(obj.value("start", 0.0), obj.at("sweep").get<double>());
+        }
+        entity = ellipse;
     }
 
     if (entity) {
@@ -2026,6 +2051,7 @@ static bool loadDocumentRoot(const json& root, int fileVersion, doc::Document& d
                         }
                         auto feat = std::make_unique<doc::ImportedBodyFeature>(body->solid, source);
                         feat->setNote(body->note);
+                        feat->shareFlatFaces(body->flat);
                         feat->restoreFeatureID(persistedId);
                         addLoaded(std::move(feat));
                         continue;
@@ -2038,6 +2064,7 @@ static bool loadDocumentRoot(const json& root, int fileVersion, doc::Document& d
                     StepReadOptions embedded;
                     embedded.unknownLengthUnit = math::LengthUnit::Millimetre;
                     embedded.keepWhenNotExact = true;
+                    embedded.wasNotExact = !fObj.value("exact", true);
                     ImportReport bodyReport;
                     auto solids = StepFormat::fromString(fObj.at("step").get<std::string>(),
                                                          &bodyReport, nullptr, embedded);
@@ -2405,6 +2432,7 @@ static json buildAssemblyRoot(const doc::AssemblyDocument& asmDoc, const std::st
         mObj["value"] = mate.value;
         if (mate.minimum) mObj["minimum"] = *mate.minimum;
         if (mate.maximum) mObj["maximum"] = *mate.maximum;
+        if (mate.type == doc::MateType::Angle && !mate.toFacetsAxes) mObj["ownAxes"] = true;
         matesArray.push_back(mObj);
     }
     root["mates"] = matesArray;
@@ -2581,6 +2609,8 @@ static bool loadAssemblyRoot(const json& root, doc::AssemblyDocument& asmDoc,
                 if (const auto m = mObj.find("maximum"); m != mObj.end() && m->is_number()) {
                     mate.maximum = m->get<double>();
                 }
+                mate.toFacetsAxes =
+                    mate.type == doc::MateType::Angle && !mObj.value("ownAxes", false);
                 asmDoc.addMate(std::move(mate));
             } catch (const std::exception& e) {
                 noteSkipped(report, "mate", thisMate, mObj, jsonMessage(e));
@@ -2700,6 +2730,7 @@ static bool loadAssemblyChecked(const json& root, doc::AssemblyDocument& asmDoc,
             const doc::NameAge age = nameAgeOf(fileVersion);
             asmDoc.setMigrated(age != doc::NameAge::Now);
             for (doc::Mate& mate : asmDoc.mates()) {
+                if (age != doc::NameAge::Now) mate.toFacetsAxes = mate.type == doc::MateType::Angle;
                 for (doc::MateReference* side : {&mate.a, &mate.b}) {
                     // One of format 33 or 34 may have some from before that itself.
                     if (side->named == doc::NameAge::Now &&

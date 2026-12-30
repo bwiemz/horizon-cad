@@ -20,8 +20,10 @@
 #include "horizon/document/Sketch.h"
 #include "horizon/drafting/DraftArc.h"
 #include "horizon/drafting/DraftCircle.h"
+#include "horizon/drafting/DraftEllipse.h"
 #include "horizon/drafting/DraftLine.h"
 #include "horizon/drafting/DraftPolyline.h"
+#include "horizon/drafting/DraftSpline.h"
 #include "horizon/geometry/Frame.h"
 #include "horizon/math/BoundingBox.h"
 #include "horizon/math/Constants.h"
@@ -42,6 +44,7 @@
 #include "horizon/modeling/FacePlane.h"
 #include "horizon/modeling/Faceting.h"
 #include "horizon/modeling/FilletOp.h"
+#include "horizon/modeling/FlatFaces.h"
 #include "horizon/modeling/Loft.h"
 #include "horizon/modeling/Naming.h"
 #include "horizon/modeling/Pattern.h"
@@ -344,7 +347,9 @@ bool ExtrudeFeature::hasCurvedProfile() const {
     for (const auto& ent : m_sketch->entities()) {
         if (ent->construction()) continue;  // not part of the profile
         if (dynamic_cast<const draft::DraftArc*>(ent.get()) ||
-            dynamic_cast<const draft::DraftCircle*>(ent.get())) {
+            dynamic_cast<const draft::DraftCircle*>(ent.get()) ||
+            dynamic_cast<const draft::DraftEllipse*>(ent.get()) ||
+            dynamic_cast<const draft::DraftSpline*>(ent.get())) {
             return true;
         }
     }
@@ -1869,9 +1874,15 @@ std::unique_ptr<topo::Solid> DatumFeature::execute(std::unique_ptr<topo::Solid> 
 
 math::IdCounter<int> ImportedBodyFeature::s_nextID{1};
 
+struct ImportedBodyFeature::FlatFaces {
+    std::mutex lock;
+    std::shared_ptr<const FlatBody> made;
+};
+
 ImportedBodyFeature::ImportedBodyFeature(std::shared_ptr<const topo::Solid> solid,
                                          std::string source)
-    : m_solid(std::move(solid)),
+    : m_flat(std::make_shared<FlatFaces>()),
+      m_solid(std::move(solid)),
       m_source(std::move(source)),
       m_featureID("imported_" + std::to_string(s_nextID.next())) {}
 
@@ -1887,24 +1898,71 @@ void ImportedBodyFeature::nameFaces(topo::Solid& body) const {
     }
 }
 
-std::unique_ptr<topo::Solid> ImportedBodyFeature::exactBody() const {
-    if (!m_solid || m_solid->faces().empty()) return nullptr;
-    for (const auto& face : m_solid->faces()) {
-        if (face.alive && !face.exactSurface) return nullptr;
+void ImportedBodyFeature::nameEdges(topo::Solid& body) const {
+    if (naming() == model::NamingScheme::Stable) {
+        model::nameEdgesLogically(body);
+    } else {
+        model::nameEdgesByFaces(body);
+    }
+}
+
+bool ImportedBodyFeature::isReadExactly() const {
+    return m_solid && !m_solid->faces().empty() &&
+           std::all_of(m_solid->faces().begin(), m_solid->faces().end(),
+                       [](const topo::Face& f) { return !f.alive || f.exactSurface != nullptr; });
+}
+
+bool ImportedBodyFeature::isInFlatFaces() const {
+    return !isReadExactly() && m_solid && !m_solid->faces().empty() && flatBody()->solid != nullptr;
+}
+
+void ImportedBodyFeature::shareFlatFaces(std::shared_ptr<FlatFaces> others) {
+    if (others != nullptr) m_flat = std::move(others);
+}
+
+std::shared_ptr<const ImportedBodyFeature::FlatBody> ImportedBodyFeature::flatBody() const {
+    // Held while it is made: another build that wants it waits for it, which is sooner than its
+    // own.
+    const std::lock_guard<std::mutex> lock(m_flat->lock);
+    const std::shared_ptr<const FlatBody>& kept = m_flat->made;
+    if (kept != nullptr && kept->featureID == m_featureID && kept->naming == naming()) return kept;
+    const auto body = model::Pattern::transformed(*m_solid, math::Mat4::identity());
+    nameFaces(*body);
+    model::exact::FlatForm flat =
+        model::exact::flatForm(*body, [this](topo::Solid& facets) { nameEdges(facets); });
+    auto made = std::make_shared<FlatBody>();
+    made->featureID = m_featureID;
+    made->naming = naming();
+    made->solid = std::move(flat.solid);
+    made->problem = std::move(flat.problem);
+    if (!model::BooleanCancellation::requested()) m_flat->made = made;
+    return made;
+}
+
+std::unique_ptr<topo::Solid> ImportedBodyFeature::exactBody(std::string* reason) const {
+    if (!m_solid || m_solid->faces().empty())
+        return failWith(reason, "the imported body is missing");
+    if (!isReadExactly()) {
+        const auto flat = flatBody();
+        if (flat->solid == nullptr) return failWith(reason, flat->problem);
+        return model::Pattern::transformed(*flat->solid, math::Mat4::identity());
     }
     auto body = model::Pattern::transformed(*m_solid, math::Mat4::identity());
     nameFaces(*body);
-    if (naming() == model::NamingScheme::Stable) {
-        model::nameEdgesLogically(*body);
-    } else {
-        model::nameEdgesByFaces(*body);
-    }
+    nameEdges(*body);
     return body;
 }
 
 std::unique_ptr<topo::Solid> ImportedBodyFeature::execute(
     std::unique_ptr<topo::Solid> /*inputSolid*/, std::string* reason) const {
     if (!m_solid) return failWith(reason, "the imported body is missing");
+    // One in flat faces is its own facets.
+    if (!isReadExactly() && !m_solid->faces().empty()) {
+        if (const auto flat = flatBody(); flat->solid != nullptr) {
+            auto faceted = model::facetExact(*flat->solid, model::FacetResolution{});
+            if (faceted.solid) return std::move(faceted.solid);
+        }
+    }
     auto body = model::Pattern::transformed(*m_solid, math::Mat4::identity());
     nameFaces(*body);
     // Its curved faces in facets, as the kernel makes its own (Phase 141): a
@@ -1913,11 +1971,7 @@ std::unique_ptr<topo::Solid> ImportedBodyFeature::execute(
     // said so.
     auto faceted = model::facetCurved(*body);
     if (faceted.solid) body = std::move(faceted.solid);
-    if (naming() == model::NamingScheme::Stable) {
-        model::nameEdgesLogically(*body);
-    } else {
-        model::nameEdgesByFaces(*body);
-    }
+    nameEdges(*body);
     return body;
 }
 
@@ -2091,9 +2145,13 @@ bool projectAgain(Sketch& sketch, const BuildContext& part, std::string* reason)
     }
     for (const auto& entity : projected) {
         const std::string& edge = entity->sourceEdge();
+        // One drawn as a polyline stays one: what is made of it is made of its sides.
+        const auto as = dynamic_cast<const draft::DraftPolyline*>(entity.get()) != nullptr
+                            ? model::ProjectedAs::Polyline
+                            : model::ProjectedAs::Curve;
         std::string why = "is not there: there is no part before it";
         auto again = !part.solids().empty()
-                         ? model::projectEdge(part.solidsWith(edge), edge, sketch.plane(), &why)
+                         ? model::projectEdge(part.solidsWith(edge), edge, sketch.plane(), &why, as)
                          : nullptr;
         if (!again) {
             if (entity->construction()) continue;  // a guide only: it stays
@@ -3079,16 +3137,17 @@ bool FeatureTree::readFormerNames(std::size_t index, BuiltPart& part,
         kept.allRound = kept.allRound && part.exact();  // on facets it rounds the chords chosen
         FormerNames::Read now = names.read(kept, context);
         if (!kept.allRound || now.lost != nullptr) return now;
-        // Between facets there was a fold to round where there is none now.
+        // Between facets there was a fold to round where there is none now; an import in flat faces
+        // has them yet.
+        const std::vector<const topo::Edge*> edges = model::findEdges(part.bodies(), now.name);
+        const bool isFold = std::any_of(edges.begin(), edges.end(), [](const topo::Edge* edge) {
+            return !model::exact::isSmooth(*edge);
+        });
+        if (isFold) return now;
         if (now.name.find("/seam:") != std::string::npos) {
             return FormerNames::Read{{}, "it is a line on a face, and no edge"};
         }
-        const std::vector<const topo::Edge*> edges = model::findEdges(part.bodies(), now.name);
-        if (!edges.empty() && std::all_of(edges.begin(), edges.end(), [](const topo::Edge* edge) {
-                return model::exact::isSmooth(*edge);
-            })) {
-            return FormerNames::Read{{}, "its faces meet smoothly"};
-        }
+        if (!edges.empty()) return FormerNames::Read{{}, "its faces meet smoothly"};
         return now;
     };
     const std::string owner = ownerName(*this, index);

@@ -29,6 +29,7 @@ add_executable(hz_modeling_tests
     test_ChamferOp.cpp
     test_MateGeometry.cpp
     test_FacePlane.cpp
+    test_PartPicks.cpp
     test_EdgeProjection.cpp
     test_AssemblySolver.cpp
     test_Loft.cpp
@@ -40,6 +41,7 @@ add_executable(hz_modeling_tests
     test_InterferenceChecker.cpp
     test_MassProperties.cpp
     test_IdealMassProperties.cpp
+    test_ExactBounds.cpp
     test_ExactMass.cpp
     test_ExactTransform.cpp
     test_ExactBoolean.cpp
@@ -57,6 +59,7 @@ add_executable(hz_modeling_tests
     test_ExactBlend.cpp
     test_ExactBlendBench.cpp
     test_ExactSweptBench.cpp
+    test_ExactDrawingBench.cpp
     test_ExactBlendChain.cpp
     test_ExactBlendChanging.cpp
     test_ExactBlendCorner.cpp
@@ -66,6 +69,7 @@ add_executable(hz_modeling_tests
     test_ExactBlendRobust.cpp
     test_ExactBlendRoll.cpp
     test_ExactChamfer.cpp
+    test_ExactDrawing.cpp
     test_ExactFillet.cpp
     test_ExactLoft.cpp
     test_SweepPath.cpp
@@ -76,8 +80,13 @@ add_executable(hz_modeling_tests
     test_ExactSweptFuzz.cpp
     test_FacetBooleans.cpp
     test_FacetExact.cpp
+    test_FlatFaces.cpp
     test_Measure.cpp
     test_DrawingProjection.cpp
+    test_ExactViewCurves.cpp
+    test_FreeProfiles.cpp
+    test_ExactViewFlat.cpp
+    test_ExactViewHidden.cpp
     test_SectionView.cpp
     test_DrawingView.cpp
     test_DrawingDimension.cpp

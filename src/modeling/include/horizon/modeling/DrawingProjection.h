@@ -1,15 +1,17 @@
 #pragma once
 
+#include <cstddef>
+#include <memory>
+#include <optional>
 #include <utility>
-#include <vector>
 
 #include "horizon/math/Vec2.h"
 #include "horizon/math/Vec3.h"
 #include "horizon/topology/TopologyID.h"
 
-namespace hz::topo {
-class Solid;
-}  // namespace hz::topo
+namespace hz::geo {
+class Curve3;
+}  // namespace hz::geo
 
 namespace hz::model {
 
@@ -41,32 +43,52 @@ struct ProjectedEdge {
     topo::TopologyID sourceEdge;  ///< TopologyID of the originating model edge.
     Visibility visibility = Visibility::Visible;
     Kind kind = Kind::Edge;
+
+    /// Where it bends (exact::drawn): a circle, an ellipse or a B-spline in the view's coordinates,
+    /// z = 0, that is at @c a at @c t0 and at @c b at @c t1, t0 < t1. A whole circle has them at
+    /// one point. Null for a straight one.
+    std::shared_ptr<const geo::Curve3> curve;
+    double t0 = 0.0, t1 = 0.0;
+    std::size_t body = 0;  ///< whose it is, by its place among those the view was made of
+    /// Whether another line of the view lies over all of it, so that it is not drawn.
+    bool covered = false;
+    bool onCut = false;  ///< whether it is of the outline of what a section cuts
+    /// Of a round face's outline that is straight, how far apart its ends are in space, with what
+    /// is hidden of it or left out here: seen aslant, it is drawn shorter. 0 of any other line.
+    double span = 0.0;
+
+    /// The place @p part of the way along it, by its parameter: 0 at @c a, 1 at @c b.
+    math::Vec2 at(double part) const;
+    /// How long it is: a line and a circle to the last digit, any other to about a millionth.
+    double length() const;
+    /// The least box round it: its lower left and its upper right corner.
+    std::pair<math::Vec2, math::Vec2> bounds() const;
+    /// How far @p p is from it.
+    double distanceTo(const math::Vec2& p) const;
+    /// The circle it is, or is a part of.
+    struct Round {
+        math::Vec2 centre;
+        double radius = 0.0;
+        bool whole = false;  ///< all of it
+    };
+    std::optional<Round> round() const;
+    /// What of it is from @p from to @p to of the way along it (at), 0 <= from < to; past 1 on a
+    /// whole circle, round again.
+    ProjectedEdge between(double from, double to) const;
 };
 
 /// Canonical orthographic views.
 enum class StandardView { Front, Top, Right, Isometric };
 
-/// Hidden-line removal for 2D drawing generation.
-///
-/// Projects every edge of a solid onto a view plane and classifies it as visible
-/// or hidden by ray-casting toward the viewer against the solid's own
-/// tessellation. Each edge is sampled into sub-segments, so a partly occluded
-/// edge splits into separate visible and hidden runs; edges parallel to the view
-/// direction collapse to a point and are dropped. This is the Phase 53 core; a
-/// 2D R*-tree acceleration and tangent-edge classification are follow-ups.
+/// How a camera maps the model. What it shows of a solid is exact::drawn's.
 class DrawingProjection {
 public:
-    /// Project and classify all edges of @p solid as seen through @p view.
-    /// Returns one ProjectedEdge per maximal same-visibility run of each edge
-    /// (a fully visible or fully hidden edge yields a single segment).
-    static std::vector<ProjectedEdge> project(const topo::Solid& solid, const ViewProjection& view);
-
     /// A canonical orthographic view direction/up. `origin` is the world origin;
     /// framing and scale are the caller's concern.
     static ViewProjection standardView(StandardView view);
 
-    /// Where the model point @p p lands in @p view's 2D coordinates, as
-    /// project() maps edges: along the view's right and up.
+    /// Where the model point @p p lands in @p view's 2D coordinates: along the
+    /// view's right and up.
     static math::Vec2 toView(const ViewProjection& view, const math::Vec3& p);
     /// The model directions of @p view's right and up: unit, and square to
     /// its direction and to each other.

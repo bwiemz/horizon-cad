@@ -23,6 +23,10 @@ struct PlotStroke {
     uint32_t color = 0xFF000000;  ///< ARGB
     double width = 1.0;           ///< the line width, as the entity has it (plotWeightMm)
     int lineType = 1;             ///< 1 Continuous ... 7 Phantom (LineType)
+    /// The same as curves, where it is one: cubic Beziers end to end, each from the last one's end
+    /// with two points between (3n + 1 points for n of them), off it by less than a ten-millionth
+    /// of its size. None for one made of lines.
+    std::vector<math::Vec2> cubics;
 };
 
 /// Text to plot: its baseline point, height (cap height) and rotation in
@@ -49,8 +53,8 @@ struct PlotScene {
 
 /// What a drawing plots: the entities on visible layers (locked ones too),
 /// blocks expanded to 16 levels deep, circles and arcs in steps of at most a
-/// degree. Entities inside a block are hidden with their own layer, and take
-/// ByBlock values from the reference.
+/// degree, and as the curves that they are (PlotStroke::cubics). Entities inside a block are hidden
+/// with their own layer, and take ByBlock values from the reference.
 PlotScene buildPlotScene(const DraftDocument& drawing, const LayerManager& layers,
                          const DimensionStyle& style);
 

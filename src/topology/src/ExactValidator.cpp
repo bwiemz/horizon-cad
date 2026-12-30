@@ -496,8 +496,8 @@ struct Checker {
         // The loop as chords of its pcurves' own (u, v) values, unwrapped so that it is
         // continuous: a periodic surface's seam must not collapse the rectangle, and a loop
         // written inside [0, 2 pi) must not break where it crosses the seam.
-        if (!unwrapLoop(ring, kSamples, s, uPeriod(s), vPeriod(s), allowances, info.poly,
-                        loopSense(f, outer))) {
+        if (!unwrapLoop(ring, loopSamplesFor(ring, s), s, uPeriod(s), vPeriod(s), allowances,
+                        info.poly, loopSense(f, outer))) {
             report(ExactIssueKind::LoopNotClosed, &f, w->halfEdge->edge,
                    "loop closes only after winding round the surface");
             return info;

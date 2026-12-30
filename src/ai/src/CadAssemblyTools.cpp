@@ -35,6 +35,7 @@
 #include "horizon/modeling/FacePlane.h"
 #include "horizon/modeling/MateGeometry.h"
 #include "horizon/modeling/Naming.h"
+#include "horizon/modeling/PartPicks.h"
 #include "horizon/topology/Solid.h"
 #include "horizon/topology/TopologyID.h"
 
@@ -230,26 +231,6 @@ json patternJson(const doc::ComponentPattern& pattern) {
 
 // --- The geometry a mate can take ---------------------------------------------
 
-const char* shapeName(model::MateFrameKind kind) {
-    switch (kind) {
-        case model::MateFrameKind::Planar:
-            return "plane";
-        case model::MateFrameKind::Cylindrical:
-            return "cylinder";
-        case model::MateFrameKind::Line:
-            return "line";
-        case model::MateFrameKind::Point:
-            return "point";
-        case model::MateFrameKind::Circle:
-            return "circle";
-        case model::MateFrameKind::Spherical:
-            return "sphere";
-        case model::MateFrameKind::Conical:
-            return "cone";
-    }
-    return "other";
-}
-
 /// The world axis @p direction runs along, "+Z" or "-X"; empty for none.
 std::string facing(const Vec3& direction) {
     static const std::pair<Vec3, const char*> axes[] = {{{1, 0, 0}, "+X"}, {{-1, 0, 0}, "-X"},
@@ -282,28 +263,11 @@ struct Geometry {
 std::vector<Geometry> geometryOf(const doc::ComponentInstance& comp, bool edges) {
     std::vector<Geometry> out;
     if (const topo::Solid* solid = comp.solid()) {
-        std::set<std::string> seen;
-        for (const auto& face : solid->faces()) {
-            if (!face.alive || !face.topoId.isValid()) continue;
-            const std::string logical = model::logicalFace(face.topoId.tag());
-            if (!seen.insert(logical).second) continue;
-            if (const auto frame = model::MateGeometry::frameForFace(face)) {
-                out.push_back(
-                    {doc::ReferenceKind::Face, logical, {}, frame->transformed(comp.transform)});
-            }
-        }
-        if (edges) {
-            seen.clear();
-            for (const auto& edge : solid->edges()) {
-                if (!edge.topoId.isValid()) continue;
-                if (edge.topoId.tag().find("/seam:") != std::string::npos) continue;
-                const std::string whole = model::wholeEdgeName(edge.topoId.tag());
-                if (!seen.insert(whole).second) continue;
-                if (const auto frame = model::MateGeometry::frameForEdge(*solid, whole)) {
-                    out.push_back(
-                        {doc::ReferenceKind::Edge, whole, {}, frame->transformed(comp.transform)});
-                }
-            }
+        for (auto& pick : model::matePicks(*solid, edges)) {
+            out.push_back({pick.isEdge ? doc::ReferenceKind::Edge : doc::ReferenceKind::Face,
+                           std::move(pick.name),
+                           {},
+                           pick.frame.transformed(comp.transform)});
         }
     }
     if (comp.resolvedPart) {

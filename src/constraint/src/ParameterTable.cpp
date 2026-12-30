@@ -64,8 +64,18 @@ int ParameterTable::registerEntity(const draft::DraftEntity& entity) {
             m_values(startIdx + 2 * i + 1) = poly->points()[i].y;
         }
     } else {
-        // Unsupported entity type for constraints (dimensions, leaders, etc.)
-        return -1;
+        // An ellipse or a spline that an edge of the part is projected as has the places it is
+        // held on to by, which are held where they are (below); any other entity (a dimension, a
+        // leader, a spline that is drawn) has nothing a constraint can hold.
+        const std::vector<math::Vec2> points = projectedPoints(entity);
+        if (points.empty()) return -1;
+        ep.paramCount = static_cast<int>(2 * points.size());
+        ep.entityType = "projected curve";
+        m_values.conservativeResize(startIdx + ep.paramCount);
+        for (int i = 0; i < static_cast<int>(points.size()); ++i) {
+            m_values(startIdx + 2 * i + 0) = points[i].x;
+            m_values(startIdx + 2 * i + 1) = points[i].y;
+        }
     }
 
     m_byId.emplace(ep.entityId, m_entityParams.size());
@@ -102,7 +112,7 @@ int pointCount(const std::string& type, int paramCount) {
     if (type == "circle") return 1;     // centre
     if (type == "arc") return 3;        // centre, start, end
     if (type == "rectangle") return 4;  // BL, BR, TR, TL
-    if (type == "polyline") return paramCount / 2;
+    if (type == "polyline" || type == "projected curve") return paramCount / 2;
     return 0;
 }
 
@@ -116,6 +126,11 @@ int segmentCount(const std::string& type, int paramCount, bool closed) {
         return n < 2 ? 0 : (closed ? n : n - 1);
     }
     return 0;
+}
+
+/// Whether each point of an entity of @p type is two of its parameters, the first point's first.
+bool isPointByPoint(const std::string& type) {
+    return type == "line" || type == "polyline" || type == "projected curve";
 }
 
 std::runtime_error doesNotHave(const std::string& type, uint64_t id, const std::string& what) {
@@ -146,7 +161,7 @@ math::Vec2 ParameterTable::point(const EntityParams& ep, int index, PointJacobia
         }
         return math::Vec2{m_values(at), m_values(at + 1)};
     };
-    if (ep.entityType == "line" || ep.entityType == "polyline") return pair(base + 2 * index);
+    if (isPointByPoint(ep.entityType)) return pair(base + 2 * index);
     const bool centre = ep.entityType == "circle" || (ep.entityType == "arc" && index == 0);
     if (centre) return pair(base);
     if (ep.entityType == "arc") {
@@ -201,9 +216,7 @@ int ParameterTable::parameterIndex(const GeometryRef& ref) const {
 
     if (ref.featureType == FeatureType::Point) {
         point(ep, ref.featureIndex, nullptr);  // throws if it has none
-        if (ep.entityType == "line" || ep.entityType == "polyline") {
-            return base + ref.featureIndex * 2;
-        }
+        if (isPointByPoint(ep.entityType)) return base + ref.featureIndex * 2;
         const bool centre =
             ep.entityType == "circle" || (ep.entityType == "arc" && ref.featureIndex == 0);
         if (centre) return base;

@@ -38,6 +38,7 @@
 #include "horizon/math/Mat4.h"
 #include "horizon/math/Vec2.h"
 #include "horizon/math/Vec3.h"
+#include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/Naming.h"
 #include "horizon/modeling/Pattern.h"
 #include "horizon/topology/ExactTolerance.h"
@@ -743,8 +744,8 @@ private:
                 allowances.push_back(topo::joinAllowance(*h, tolerance_));
             }
             topo::LoopPolygon poly;
-            if (!topo::unwrapLoop(ring, topo::kLoopSamples, s, periodU, periodV, allowances, poly,
-                                  topo::loopSense(face_, outer))) {
+            if (!topo::unwrapLoop(ring, topo::loopSamplesFor(ring, s), s, periodU, periodV,
+                                  allowances, poly, topo::loopSense(face_, outer))) {
                 problem = "a loop of it closes only after winding round its surface";
                 return false;
             }
@@ -766,7 +767,7 @@ private:
     /// parameter.
     bool addLoop(const std::vector<const HalfEdge*>& ring, const topo::LoopPolygon& poly,
                  std::string& problem) {
-        const std::size_t perEdge = static_cast<std::size_t>(topo::kLoopSamples - 1);
+        const std::size_t perEdge = poly.size() / ring.size();
         // The loop's extent, and where its inner integrals start: its least inner parameter, so
         // that a side along that parameter line adds nothing.
         Vec2 lo = poly.front().a;
@@ -1770,8 +1771,60 @@ private:
         return true;
     }
 
+    /// Whether what is integrated along @p s is a polynomial of degree 4: across a plane it is one
+    /// of 3, and @p s is a straight line.
+    bool isStraight(const Stretch& s) const {
+        return face_.exactSurface->kind() == geo::SurfaceKind::Plane && s.edge == nullptr &&
+               (s.curve == nullptr || dynamic_cast<const geo::Line2D*>(s.curve) != nullptr);
+    }
+
+    /// The integral over span @p s of a plane's straight side (isStraight), by the 3-point Gauss
+    /// rule: exact, but for rounding.
+    bool measureStraight(Span& s) {
+        const Stretch& stretch = stretches_[s.stretch];
+        const GaussRule& rule = gaussRule(3);
+        const double half = 0.5 * (s.t1 - s.t0);
+        const double centre = 0.5 * (s.t0 + s.t1);
+        Terms sum{};
+        Terms absolute{};
+        for (std::size_t i = 0; i < rule.nodes.size(); ++i) {
+            Vec2 uv;
+            Vec2 d;
+            if (!at(stretch, centre + half * rule.nodes[i], uv, d)) return false;
+            const double multiplier = alongV_ ? -d.x : d.y;
+            if (!finite(uv) || !std::isfinite(multiplier)) {
+                why_ = notFiniteAt(uv);
+                return false;
+            }
+            if (multiplier == 0.0) continue;
+            Terms g{};
+            Terms off{};
+            if (!inner(uv, stretch.reference, g, off)) return false;
+            for (std::size_t k = 0; k < kTerms; ++k) {
+                const double f = rule.weights[i] * g[k] * multiplier;
+                sum[k] += f;
+                absolute[k] += std::fabs(f);
+            }
+        }
+        const double width = std::fabs(half);
+        s.worst = 0.0;
+        for (std::size_t k = 0; k < kTerms; ++k) {
+            s.value[k] = sum[k] * half;
+            s.magnitude[k] = absolute[k] * width;
+            s.rounding[k] = grain_ * absolute[kArea] * width;
+            s.error[k] = std::max(kLeastError * s.magnitude[k], s.rounding[k]);
+            if (isAsked(k)) s.worst = std::max(s.worst, s.error[k] - s.rounding[k]);
+        }
+        if (!std::isfinite(s.worst)) {
+            why_ = "its integral is not finite";
+            return false;
+        }
+        return true;
+    }
+
     /// The 15-point Gauss–Kronrod estimate of span @p s, with QUADPACK's error estimate.
     bool measure(Span& s) {
+        if (isStraight(stretches_[s.stretch])) return measureStraight(s);
         if (coarse_) return measureCoarse(s);
         const Stretch& stretch = stretches_[s.stretch];
         const double half = 0.5 * (s.t1 - s.t0);
@@ -2603,6 +2656,32 @@ VolumeSum sumOfVolumes(const std::vector<Counted>& solids) {
         sum.problem = "the solids could not be measured: an unknown fault";
     }
     return sum;
+}
+
+std::optional<double> exactArea(const topo::Face& face) {
+    const math::BoundingBox around = exact::boundsOf(face);
+    if (!around.isValid()) return std::nullopt;
+    const double size = (around.max() - around.min()).length();
+    if (!(size > 0.0) || !std::isfinite(size)) return std::nullopt;
+    const auto within = [&](const math::ModelTolerance& tolerance) -> std::optional<double> {
+        Pass pass;
+        pass.measures.origin = around.center();
+        Work work;
+        try {
+            if (!addFace(pass, face, size, tolerance, kRelativeAccuracy, work, nullptr)) {
+                return std::nullopt;
+            }
+        } catch (const std::exception&) {
+            return std::nullopt;
+        }
+        return pass.measures.area;
+    };
+    // Its loops close within the resolution of its solid, which is coarser than its own.
+    std::optional<double> area = within(math::ModelTolerance::forExtent(size));
+    if (!area && face.shell != nullptr && face.shell->solid != nullptr) {
+        area = within(topo::exactTolerance(*face.shell->solid));
+    }
+    return area;
 }
 
 ExactMeasure measureExact(const topo::Solid& solid, const Material* material,

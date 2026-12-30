@@ -29,8 +29,8 @@ enum class Between {
 /// The solid that goes through @p sections in their order. Null, with why in @p reason, where there
 /// is none. Never throws.
 ///
-/// Each section is one closed outline of lines and arcs, or a circle. They need not be drawn the
-/// same way round, nor start at the same corner.
+/// Each section is one closed outline of any curves that a profile is made of. They need not be
+/// drawn the same way round, nor start at the same corner.
 ///
 /// **What goes with what.** Two sections of as many corners are joined corner to corner, turned the
 /// way that brings the corners nearest to one another as seen along the loft, with the middles of
@@ -38,9 +38,10 @@ enum class Between {
 /// the loft goes. Where one has more, a corner goes with the other section's that is plainly the
 /// nearest to it; one that several of the other's are all nearest to goes with the middle of these,
 /// as a corner does with what rounds it; and any other with the place as far along between the two
-/// that do, which divides the side there. A circle has no corners, and is divided at each of the
-/// other's. A place where a section is divided counts as a corner of it for the next one, and one
-/// that is smooth is divided along all of its length wherever any section is.
+/// that do, which divides the side there. A circle has no corners, nor has an ellipse or a closed
+/// spline that is smooth where it ends, and is divided at each of the other's. A place where a
+/// section is divided counts as a corner of it for the next one, and one that is smooth is divided
+/// along all of its length wherever any section is.
 ///
 /// **Its faces** are flat, or of a cylinder or a cone, wherever that is what they are, and else a
 /// B-spline that holds the sections and, where it is straight, the lines between them exactly. They
@@ -51,10 +52,10 @@ enum class Between {
 /// no two go to the same, and `/part:<n>` where there is none, counted round from where the first
 /// section starts.
 ///
-/// Refused where a section is not one outline of lines and arcs; two next to one another lie in one
+/// Refused where a section is not one closed outline; two next to one another lie in one
 /// plane or meet; the loft goes along the plane of one instead of through it; the last one is
 /// centred where the first is; a side would be no wider than the tolerance at a section, or has
-/// arcs that change too much to go through smoothly; or it runs into itself.
+/// curves that change too much to go through smoothly; or it runs into itself.
 std::unique_ptr<topo::Solid> loft(const std::vector<LoftSection>& sections, Between between,
                                   const std::string& feature, std::string* reason = nullptr);
 

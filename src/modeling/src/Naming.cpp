@@ -703,11 +703,14 @@ void nameFacetsAnew(topo::Solid& facets, const std::map<std::string, std::string
     for (auto& face : facets.faces()) {
         if (!face.alive || !face.topoId.isValid()) continue;
         const std::string tag = face.topoId.tag();
+        // A facet that is itself a face of the body (an import's in flat faces) is named as one.
+        if (anew(face.topoId, faces, tag, {})) continue;
         anew(face.topoId, faces, logicalFace(tag), numberOf(tag, "/facet:"));
     }
     for (auto& edge : facets.edges()) {
         if (!edge.alive || !edge.topoId.isValid()) continue;
         const std::string tag = edge.topoId.tag();
+        if (anew(edge.topoId, edges, tag, {})) continue;
         const std::string chord = numberOf(tag, "/chord:");
         const std::string whole = logicalEdge(tag);
         if (anew(edge.topoId, edges, whole, chord)) continue;
@@ -728,6 +731,22 @@ void nameAsTheirFeatures(topo::Solid& facets, const topo::Solid& exact,
         std::string whole = logicalEdge(tag);
         return exactNames.count(whole) != 0 ? whole : std::string();
     };
+    // The facets that are faces of @p exact, an import's in flat faces, and the edges between them:
+    // numbered since it was read, and no copy knows better.
+    const auto isFacet = [](const topo::HalfEdge* h) {
+        return h != nullptr && h->face != nullptr &&
+               h->face->topoId.tag().find("/facet:") != std::string::npos;
+    };
+    std::unordered_set<std::string> flat;
+    for (const auto& face : exact.faces()) {
+        if (face.alive && face.topoId.tag().find("/facet:") != std::string::npos) {
+            flat.insert(face.topoId.tag());
+        }
+    }
+    for (const auto& edge : exact.edges()) {
+        if (flat.empty() || !edge.alive || edge.halfEdge == nullptr) continue;
+        if (isFacet(edge.halfEdge) || isFacet(edge.halfEdge->twin)) flat.insert(edge.topoId.tag());
+    }
     // The facets', chords' and lines' names, by what they are numbered in.
     struct Numbered {
         std::vector<topo::Face*> faces;
@@ -738,12 +757,14 @@ void nameAsTheirFeatures(topo::Solid& facets, const topo::Solid& exact,
     std::map<std::string, Numbered> groups;
     for (auto& face : facets.faces()) {
         if (!face.alive || face.outerLoop == nullptr) continue;
+        if (flat.count(face.topoId.tag()) != 0) continue;
         if (const auto of = numberedAs(face.topoId.tag())) {
             groups[of->group()].faces.push_back(&face);
         }
     }
     for (auto& edge : facets.edges()) {
         if (!edge.alive || edge.halfEdge == nullptr || edge.halfEdge->twin == nullptr) continue;
+        if (flat.count(edge.topoId.tag()) != 0) continue;
         if (const auto of = numberedAs(edge.topoId.tag())) {
             groups[of->group()].edges.push_back(&edge);
         }

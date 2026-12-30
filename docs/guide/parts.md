@@ -20,6 +20,11 @@ part, Keep the intersection, or New body. A feature that would leave nothing
 
 ## Features
 
+A profile is made of lines, arcs, circles, rectangles, polylines, ellipses and
+splines that join end to end. Outlines inside others are holes, and separate
+ones are all made. A spline sweeps one smooth face from corner to corner of
+it.
+
 | Feature | What it asks |
 |---|---|
 | **Box, Cylinder, Sphere, Cone, Torus** | Their sizes; where they stand (x, y, z) and which way they point. |

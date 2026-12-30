@@ -72,8 +72,9 @@ struct ComponentInstance {
 
     /// Whether its file is an assembly (Phase 159): by its extension.
     bool isAssembly() const;
-    /// The solid it places: its part's, or a subassembly's gathered one,
-    /// mirrored if it is; null when neither is resolved.
+    /// The solid it places: its part's (Document::exactOrFacetedSolid), or a
+    /// subassembly's gathered one, mirrored if it is; null when neither is
+    /// resolved.
     const topo::Solid* solid() const;
     /// Its part's solid as the part is made, not mirrored.
     const topo::Solid* ownSolid() const;
@@ -89,9 +90,6 @@ struct ComponentInstance {
         /// The part, whose solid it is. Null for a subassembly known by its
         /// gathered solid alone.
         const Document* document = nullptr;
-
-        /// The part in facets, where `solid` is its exact form; else null.
-        const topo::Solid* facets() const;
     };
     /// Each part it places, mirrored if it is: its own part, or those of a
     /// subassembly at every depth, but the ones suppressed there. Empty when
@@ -152,6 +150,10 @@ struct Mate {
     /// kept between them, free within them (its value then not held).
     std::optional<double> minimum;
     std::optional<double> maximum;
+    /// Of an Angle mate read from a file: whether its angle is to an axis as an older build worked
+    /// it out from facets, which points either way along the face's or the edge's own. It is turned
+    /// to that once its components are resolved (AssemblyMates::readFormerNames).
+    bool toFacetsAxes = false;
 };
 
 /// Two placed components that share material.
@@ -169,14 +171,10 @@ struct ComponentInterference {
 /// The components, @p ids of each of @p solids (placed), that share material:
 /// each two once, by all the solids of theirs, and no two solids of one. The
 /// volume of two is that of each pair of their solids together. Once
-/// @p cancelled is set, the pairs found by then. @p facets gives the facets of
-/// one of @p solids by its place, placed as it is (model::InterferenceChecker::
-/// Facets): an exact part is checked by them against one that has no other
-/// form.
+/// @p cancelled is set, the pairs found by then.
 std::vector<ComponentInterference> interferingComponents(
     const std::vector<const topo::Solid*>& solids, const std::vector<uint64_t>& ids,
-    const std::atomic<bool>* cancelled = nullptr,
-    const std::function<std::unique_ptr<topo::Solid>(std::size_t)>& facets = {});
+    const std::atomic<bool>* cancelled = nullptr);
 
 /// Result of an assembly interference check.
 struct InterferenceReport {
@@ -357,9 +355,6 @@ public:
     /// assembly is edited.
     struct InterferenceInput {
         std::vector<std::unique_ptr<topo::Solid>> placed;
-        /// Of each that is exact, its part in facets, placed alike, where another
-        /// is not exact; else null.
-        std::vector<std::unique_ptr<topo::Solid>> facets;
         std::vector<uint64_t> ids;        ///< the component of each placed solid
         std::vector<uint64_t> unchecked;  ///< components with no solid to check
         /// Faces in all the placed solids, an exact one counted as forty facets: how long the

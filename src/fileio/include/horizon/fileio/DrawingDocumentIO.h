@@ -12,6 +12,8 @@
 #include "horizon/document/FormerNames.h"
 #include "horizon/document/NameAge.h"
 #include "horizon/math/Units.h"
+#include "horizon/math/Vec2.h"
+#include "horizon/math/Vec3.h"
 #include "horizon/modeling/DrawingView.h"
 #include "horizon/modeling/GeometricTolerance.h"
 #include "horizon/modeling/HoleCallout.h"
@@ -199,15 +201,13 @@ public:
     static bool readSpec(const std::string& path, DrawingDocumentSpec& outSpec,
                          std::string* error = nullptr);
 
-    /// The drawing @p spec describes, projected from @p solid, its dimensions
-    /// measured from it. A dimension, callout, tolerance or datum whose edge
-    /// the view no longer shows is left out, and said in @p lost ("view 2: a
-    /// length"), and in @p reasons (when given, one for each) why, where that is not that the
-    /// part no longer has the edge (empty there): a line inside a face @p solid has, named by a
-    /// sheet's copy (`<face>/line:...`: its outline, drawn at another place at another scale or
-    /// size, Rulings 34 and 36) or by a faceted part (`<face>/seam:<n>`: a line between its
-    /// facets, which a sheet of the exact part does not draw, Ruling 31). The final review's A-I2.
-    static model::Drawing build(const topo::Solid& solid, const DrawingDocumentSpec& spec,
+    /// The drawing @p spec describes, of @p bodies, its dimensions measured from them. A dimension,
+    /// callout, tolerance or datum whose edge the view does not show is left out, and said in
+    /// @p lost ("view 2: a length"), and in @p reasons (when given, one for each) why, where that
+    /// is not that the part no longer has the edge (empty there): an outline of a face the part
+    /// still has (`<face>/outline:<k>`), or a line of it by its number in an older sheet
+    /// (readFormerLines). So is what of a view could not be drawn (model::DrawingView::problem).
+    static model::Drawing build(const model::DrawnBodies& bodies, const DrawingDocumentSpec& spec,
                                 std::vector<std::string>* lost = nullptr,
                                 const std::vector<HoleNote>* holes = nullptr,
                                 std::vector<std::string>* reasons = nullptr);
@@ -230,63 +230,57 @@ public:
     /// draws; the rest is kept as it was, and said in the spec's formerLost. Done by load(), and by
     /// whoever builds a spec readSpec() read.
     static void readFormerNames(DrawingDocumentSpec& spec, const FormerNameReader& read);
+
+    /// Where a line inside a face lay that an older sheet drew: sheets were drawn from facets, and
+    /// what they show of a round face where it turns from the viewer was named by the number of a
+    /// line between two of them.
+    struct FormerLine {
+        math::Vec3 from, middle, to;
+        double length = 0.0;
+        double reach = 0.0;  ///< how far from it the face's outline may be
+    };
+    /// Reads such a name (`<face>/line:<n>/of:<m>/at:<step>`, `<face>/seam:<n>`); nothing where the
+    /// part has none by it.
+    using FormerLineReader = std::function<std::optional<FormerLine>(const std::string& edge)>;
+    /// One that finds them in a part whose exact solid is @p exact (Document::exactSolid; null
+    /// where it has none) and faceted one @p faceted, which are to last as long as it does.
+    static FormerLineReader formerLinesOf(const topo::Solid* exact, const topo::Solid* faceted);
+    /// Puts each dimension, callout, tolerance and datum of @p spec's views that is on such a line
+    /// on the outline of its face that lies there now (a length, on one as long), in that view of
+    /// @p bodies. What it finds none for keeps its name, and build() says it is not drawn. Done by
+    /// load(), after readFormerNames(), and by whoever builds a spec readSpec() read.
+    static void readFormerLines(DrawingDocumentSpec& spec, const model::DrawnBodies& bodies,
+                                const FormerLineReader& where);
     /// The edges of @p solid that @p name, kept by a sheet, is for: as model::findEdges() finds
     /// them, but for a pattern's copies, each an edge of its own.
     static std::vector<const topo::Edge*> edgesOf(const topo::Solid& solid,
                                                   const std::string& name);
-    /// Whether @p kept, a name a sheet of @p solid keeps, is for the edge that goes by @p edge now:
-    /// the two may differ, an edge of a face that took in one flush with it having a name of each.
-    static bool sameEdge(const topo::Solid& solid, const std::string& kept,
+    /// What a view says how large an edge is by.
+    struct EdgeSize {
+        enum class Kind {
+            None,      ///< no such edge, nor a line of the view by its name
+            Straight,  ///< its length
+            Arc,       ///< its radius
+            Circle,    ///< its radius: a whole one
+            Curve,     ///< nothing: no one number says how large it is
+        };
+        Kind kind = Kind::None;
+        double size = 0.0;
+        topo::TopologyID edge;  ///< the edge measured, or a line of the outline
+    };
+    /// How large the edge @p name is, measured from @p bodies; an outline (`<face>/outline:<k>`),
+    /// which is no edge of theirs, as @p view shows it.
+    static EdgeSize sizeOf(const model::DrawingView& view, const model::DrawnBodies& bodies,
+                           const std::string& name);
+    /// What of @p drawing's views could not be drawn (model::DrawingView::problem), added to
+    /// @p lost and, one for each, @p reasons, as build() says it.
+    static void addProblems(const model::Drawing& drawing, std::vector<std::string>& lost,
+                            std::vector<std::string>* reasons);
+    /// Whether @p kept, a name a sheet of @p bodies keeps, is for the edge that goes by @p edge
+    /// now: the two may differ, an edge of a face that took in one flush with it having a name of
+    /// each.
+    static bool sameEdge(const model::DrawnBodies& bodies, const std::string& kept,
                          const std::string& edge);
-
-    /// The most a chord of a view of an exact part sags on paper, in millimetres (stage 3).
-    static constexpr double kChordOnPaper = 0.01;
-
-    /// The most facets one curved face of an exact part is cut into for a sheet
-    /// (model::FacetResolution::mostFacetsPerFace): four times an import's grid (Ruling 32's 400
-    /// by 400). A torus 100 mm across (radii 40 and 10) drawn 841 mm across, A0's short side, at
-    /// 0.01 mm a chord is 105,245 facets, about a sixth of it, and the same torus passes it above
-    /// about 54:1. One whose sheet's scale would cut it finer (a file may say 1e6:1) is not drawn,
-    /// and the sheet says which face and why.
-    static constexpr std::size_t kMostFacetsPerFace = 4 * 400 * 400;
-
-    /// The largest scale (paper ÷ model) a sheet of @p spec draws its views at, of a part whose
-    /// faceted solid is @p faceted, which its copy is cut for: its views' largest but its details'
-    /// (Ruling 35); with none, its scale where it is set, else the one its standard layout
-    /// chooses for @p faceted above @p room, as before (DrawingGenerator::sheetLayout); a version
-    /// 1 sheet's views are at 1:1. A detail is cut from its view as drawn, so its chords sag up
-    /// to 0.01 × its scale ÷ its view's mm on paper (0.1 mm for a 10:1 detail of a 1:1 view).
-    static double sheetScale(const DrawingDocumentSpec& spec, const topo::Solid& faceted,
-                             const model::TitleBlock& room);
-
-    /// The step of the tolerance a sheet whose views are at most @p scale is cut at (Ruling 34):
-    /// its quarter octaves above 1:1, rounded up, 4 log2(@p scale), so that the tolerance,
-    /// kChordOnPaper halved every four steps, is no coarser than kChordOnPaper / @p scale, and
-    /// every scale of one step is cut alike. A scale a sheet cannot be drawn at is 1:1, step 0.
-    static int toleranceStep(double scale);
-
-    /// What a sheet whose views are at most @p scale draws a part from, where it has an exact
-    /// part @p exact (Document::exactSolid; stage 3): its exact faces cut into facets, 32 a turn
-    /// and so finely that no chord sags more than kChordOnPaper on paper (model::facetExact at
-    /// kChordOnPaper / 2^(k / 4) mm, k its toleranceStep, but never finer than the part's model
-    /// resolution, topo::exactTolerance's linear, which no sheet can show; no curved face into
-    /// more than kMostFacetsPerFace facets, else null with the face and why; an import's faces as
-    /// its own bridge cuts them, Ruling 17, its rims into at most 400 chords, Ruling 32, so that
-    /// an imported rim over about 325 mm in radius sags a little more than 0.01 mm on paper at
-    /// 1:1).
-    /// Its edges are named so that dimensions, callouts, tolerances and datums find theirs by
-    /// model::logicalEdge as on the faceted part: a chord of an exact edge as that edge. Every
-    /// other line inside a face is `<face>/line:<n>/of:<m>/at:<k>` (Rulings 31, 34
-    /// and 36), the face's n-th of its m lines, a name of this copy alone: the lines depend on the
-    /// tolerance and on the face, and so their names carry the tolerance's step k and the face's
-    /// count m. A dimension placed on one resolves on a copy cut at that step of a face cut into
-    /// as many lines, and on no other: at another scale, or after an edit that cuts the face into
-    /// another number (a cylinder's radius changed), it is lost, and said to be, never measured on
-    /// a line elsewhere; and the faceted part's lines (`<face>/seam:<n>`) are none of them. A part
-    /// with no exact part is drawn from its faceted solid (Document::solid), as before. Null, with
-    /// why, where it cannot be cut.
-    static std::unique_ptr<topo::Solid> cutForSheet(const topo::Solid& exact, double scale,
-                                                    std::string* error = nullptr);
 
     /// The hole features of @p part that take part in its build.
     static std::vector<HoleNote> holesOf(const doc::Document& part);

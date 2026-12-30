@@ -194,10 +194,55 @@ TEST(SweepPathTest, ClosesWhereItIsDrawnClosed) {
         EXPECT_NEAR(own.x * own.x / 25 + own.y * own.y / 9, 1.0, 1e-14);
     }
 
+    // A part of one, of more than half a turn.
+    DraftEllipse part(Vec2(3, 4), 5.0, 3.0, 0.4);
+    part.setPart(0.5, 4.0);
+    const Path open = readPath({an<DraftEllipse>(part)});
+    EXPECT_FALSE(open.isClosed);
+    ASSERT_EQ(open.curves.size(), 1U);
+    EXPECT_LE(open.curves[0].from.distanceTo(part.startPoint()), 1e-12);
+    EXPECT_LE(open.curves[0].to.distanceTo(part.endPoint()), 1e-12);
+    for (int i = 0; i <= 100; ++i) {
+        const Vec2 p = open.curves[0].at(i / 100.0);
+        EXPECT_LE(part.distanceTo(p), 1e-7) << i;
+        const double t = 1e-6;
+        if (i == 0 || i == 100) continue;
+        const Vec2 before = p - open.curves[0].at(i / 100.0 - t);
+        const Vec2 after = open.curves[0].at(i / 100.0 + t) - p;
+        EXPECT_LE((after - before).length(), 1e-3 * after.length()) << "goes on evenly, " << i;
+    }
+
     // An arc all but once round, whose ends are one place.
     const Path arc = readPath({an<DraftArc>(Vec2(0, 0), 5.0, 1.0, 1.0 - 1e-8)});
     EXPECT_TRUE(arc.isClosed);
     EXPECT_EQ(arc.curves[0].turn, 2 * kPi);
+}
+
+// A spline on knots of its own turns where they let it: it is followed in the parts between.
+TEST(SweepPathTest, RunsAlongASplineOnItsOwnKnots) {
+    const auto drawn =
+        DraftSpline::onKnots({{0, 0}, {5, 0}, {10, 2}, {10, 6}, {10, 10}, {14, 10}, {20, 14}},
+                             {1, 1, 2, 1, 1, 1, 1}, 3, {0, 0, 0, 0, 1, 1, 1, 2, 2, 2, 2});
+    ASSERT_TRUE(drawn);
+    drawn->setId(4);
+    const Path path = readPath({drawn});
+    ASSERT_EQ(path.curves.size(), 2U);
+    EXPECT_EQ(sourcesOf(path), (std::vector<std::string>{"e4.0", "e4.1"}));
+    const auto whole = drawn->curve();
+    for (int i = 0; i <= 200; ++i) {
+        const hz::math::Vec3 at = whole->evaluate(i / 100.0);
+        double least = 1e9;
+        for (const PathCurve& curve : path.curves) {
+            for (int k = 0; k <= 100; ++k) {
+                least = std::min(least, curve.at(k / 100.0).distanceTo(Vec2(at.x, at.y)));
+            }
+        }
+        EXPECT_LE(least, 1e-9) << i;
+    }
+    const Path zigzag =
+        readPath({DraftSpline::onKnots({{0, 0}, {5, 0}, {5, 5}}, {}, 1, {0, 0, 1, 2, 2})});
+    ASSERT_EQ(zigzag.curves.size(), 2U);
+    EXPECT_EQ(zigzag.curves[0].kind, PathCurve::Kind::Line);
 }
 
 TEST(SweepPathTest, PassesOverNotesAndConstruction) {

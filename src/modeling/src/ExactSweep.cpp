@@ -47,10 +47,15 @@ Vec2 middleOf(const std::vector<Region>& regions) {
         for (const LoopCurve& curve : region.outer.curves) {
             reach(curve.start);
             if (!curve.curved()) continue;
+            if (!curve.isRound()) {
+                for (const Vec2& way : {Vec2(1.0, 0.0), Vec2(0.0, 1.0)}) {
+                    for (const double own : curve.turnsAlong(way)) reach(curve.ownPoint(own));
+                }
+                continue;
+            }
             constexpr int kPlaces = 16;
             for (int i = 1; i < kPlaces; ++i) {
-                const double angle = curve.ownStart + curve.sweep * i / kPlaces;
-                reach(curve.center + Vec2(std::cos(angle), std::sin(angle)) * curve.radius);
+                reach(curve.ownPoint(curve.ownStart + curve.sweep * i / kPlaces));
             }
         }
     }

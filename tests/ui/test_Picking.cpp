@@ -11,13 +11,18 @@
 #include <cmath>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "UiTestSupport.h"
 #include "horizon/document/Document.h"
 #include "horizon/document/FeatureTree.h"
+#include "horizon/document/ModelCommands.h"
 #include "horizon/modeling/MassProperties.h"
+#include "horizon/modeling/MateGeometry.h"
+#include "horizon/modeling/Naming.h"
 #include "horizon/topology/Solid.h"
 #include "horizon/ui/MainWindow.h"
+#include "horizon/ui/ModelPicks.h"
 #include "horizon/ui/ViewportWidget.h"
 
 using hz::math::Vec3;
@@ -252,4 +257,80 @@ TEST(PickingTest, AClickOnARimPicksTheWholeCurve) {
     ASSERT_NE(doc.solid(), nullptr);
     EXPECT_LT(hz::model::MassPropertiesCalculator::compute(*doc.solid()).volume, before - 5.0)
         << "all of the rim rounded, not a sliver of it";
+}
+
+// A click on a round wall picks the whole of it, whatever it is drawn with, and an axis made from
+// it is its own: through its middle, where the axis of one flat of it was across it.
+TEST(PickingTest, AnAxisThroughAHoleIsTheHolesOwn) {
+    MainWindow w;
+    ToolDriver drive(w);
+    boxInView(w, drive);
+    auto& doc = *w.activeDocument();
+    const std::string top = faceWhere(*doc.solid(), 2, 10.0);
+    auto hole = hz::doc::HoleFeature::make(top, Vec3(6, 4, 10), 5.0, 4.0);
+    const std::string drill = hole->featureID();
+    doc.undoStack().push(
+        std::make_unique<hz::doc::AddFeatureCommand>(doc, std::move(hole), nullptr));
+    trigger(w, "action_undo");  // the window builds after an undo, and a redo, of its own
+    trigger(w, "action_redo");
+    ASSERT_NE(doc.exactSolid(), nullptr) << doc.lastBuildMessage();
+
+    using hz::model::MateFrameKind;
+    const hz::topo::Solid& part = *doc.exactOrFacetedSolid();
+    const std::vector<Pick> wall{{0, drill + "/wall", false}};
+    const auto axis = hz::ui::clickedAxis(part, wall);
+    ASSERT_TRUE(axis.has_value());
+    EXPECT_EQ(axis->kind, MateFrameKind::Cylindrical);
+    EXPECT_NEAR(axis->origin.x, 6.0, 1e-12);
+    EXPECT_NEAR(axis->origin.y, 4.0, 1e-12);
+    EXPECT_NEAR(std::abs(axis->direction.z), 1.0, 1e-12);
+    EXPECT_NEAR(axis->radius, 2.5, 1e-12);
+    // Its rim gives the same axis, and a flat face the way out of the part.
+    const std::vector<Pick> rim{{0, hz::model::edgeNameBetween(top, drill + "/wall"), true}};
+    const auto round = hz::ui::clickedAxis(part, rim);
+    ASSERT_TRUE(round.has_value());
+    EXPECT_NEAR((round->origin - Vec3(6, 4, 10)).length(), 0.0, 1e-12);
+    const auto out = hz::ui::clickedDirection(part, {{0, top, false}});
+    ASSERT_TRUE(out.has_value());
+    EXPECT_NEAR(out->z, 1.0, 1e-12);
+
+    // Through the window: the hole's far wall, seen from above, clicked.
+    auto& view = drive.viewport();
+    view.camera().lookAt(Vec3(6, -20, 60), Vec3(6, 4, 10), Vec3(0, 1, 0));
+    drive.clickAt(view.projectToScreen(Vec3(6, 6.5, 9.0)));
+    ASSERT_EQ(view.modelSelection().size(), 1u);
+    EXPECT_EQ(view.modelSelection()[0], wall[0]);
+    run(w, "action_datum_axis", QStringLiteral("Datum Axis"), FormAnswers());
+    const std::size_t last = doc.featureTree().featureCount() - 1;
+    const auto* datum = dynamic_cast<const hz::doc::DatumFeature*>(doc.featureTree().feature(last));
+    ASSERT_NE(datum, nullptr) << w.statusBar()->currentMessage().toStdString();
+    EXPECT_NEAR(datum->origin().x, 6.0, 1e-9);
+    EXPECT_NEAR(datum->origin().y, 4.0, 1e-9);
+    EXPECT_NEAR(std::abs(datum->dirA().z), 1.0, 1e-9);
+}
+
+// The lists a command offers say what a face or an edge is: a round one is one row, with its
+// radius.
+TEST(PickingTest, TheListsSayWhatIsRound) {
+    MainWindow w;
+    ToolDriver drive(w);
+    run(w, "action_cylinder", QStringLiteral("Cylinder"),
+        FormAnswers().number(QStringLiteral("size0"), 5.0).number(QStringLiteral("size1"), 10.0));
+    auto& doc = *w.activeDocument();
+    ASSERT_NE(doc.exactSolid(), nullptr);
+    const auto textsOf = [](const hz::ui::PickList& list) {
+        QStringList texts;
+        for (const auto& item : list.items) texts << item.first;
+        texts.sort();
+        return texts;
+    };
+    EXPECT_EQ(textsOf(hz::ui::edgesOf(*doc.exactOrFacetedSolid())),
+              (QStringList{QStringLiteral("a circle of radius 5 around (0, 0, 0)"),
+                           QStringLiteral("a circle of radius 5 around (0, 0, 10)")}));
+    const QStringList faces = textsOf(hz::ui::facesOf(*doc.exactOrFacetedSolid()));
+    ASSERT_EQ(faces.size(), 3);
+    EXPECT_TRUE(faces[0].startsWith(QStringLiteral("a cylinder of radius 5, at ")))
+        << faces[0].toStdString();
+    EXPECT_EQ(faces[1], QStringLiteral("facing (0, 0, -1) at (0, 0, 0)"));
+    EXPECT_EQ(faces[2], QStringLiteral("facing (0, 0, 1) at (0, 0, 10)"));
 }

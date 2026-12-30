@@ -24,6 +24,7 @@
 #include "horizon/drafting/DraftCircle.h"
 #include "horizon/drafting/DraftLine.h"
 #include "horizon/drafting/DraftRectangle.h"
+#include "horizon/drafting/DraftSpline.h"
 #include "horizon/drafting/DraftText.h"
 #include "horizon/drafting/SketchPlane.h"
 #include "horizon/math/Constants.h"
@@ -412,6 +413,51 @@ TEST(SketchesTest, AnEdgeInPiecesIsProjectedAsOne) {
         }
     }
     EXPECT_EQ(pieces, 1) << "one row for the edge, not one for each piece";
+}
+
+// The rim where a hole goes into a rod's round side is a curve of its own, and projected it is a
+// spline, which a build draws again when the hole is wider.
+TEST(SketchesTest, TheRimOfAHoleInARodIsProjectedAsASpline) {
+    PartWindow w;
+    auto& doc = *w.activeDocument();
+    doc.featureTree().addFeature(hz::doc::PrimitiveFeature::makeCylinder(10, 40));
+    auto round = std::make_shared<hz::doc::Sketch>(
+        hz::draft::SketchPlane(Vec3(0, -20, 20), Vec3(0, -1, 0), Vec3::UnitX));
+    auto circle = std::make_shared<hz::draft::DraftCircle>(Vec2(0, 0), 4.0);
+    round->addEntity(circle);
+    doc.addSketch(round);
+    auto cut = std::make_unique<hz::doc::ExtrudeFeature>(round, Vec3::UnitY, 20.0);
+    cut->setOperation(hz::doc::BodyOperation::Cut);
+    doc.featureTree().addFeature(std::move(cut));
+    ASSERT_TRUE(doc.rebuildModel()) << doc.lastBuildMessage();
+    ASSERT_NE(doc.exactSolid(), nullptr);
+
+    trigger(w, "action_sketch_yz");
+    const auto sketch = doc.editedSketch();
+    ASSERT_NE(sketch, nullptr);
+    run(w, "action_project_edges", QStringLiteral("Project Edges"),
+        FormAnswers()
+            .check(QStringLiteral("edges"), {QStringLiteral("a curve, ")})
+            .choose(QStringLiteral("kind"), QStringLiteral("Construction geometry")));
+    ASSERT_EQ(sketch->entities().size(), 1u) << w.statusBar()->currentMessage().toStdString();
+    const uint64_t id = sketch->entities().front()->id();
+    const auto heightOf = [&]() {
+        const auto now = sketch->drawing().sharedEntity(id);
+        EXPECT_NE(dynamic_cast<const hz::draft::DraftSpline*>(now.get()), nullptr);
+        const auto box = now->boundingBox();
+        return box.max().y - box.min().y;
+    };
+    EXPECT_NEAR(heightOf(), 8.0, 0.1) << "as high as the hole is wide";
+
+    circle->setRadius(6.0);
+    trigger(w, "action_sketch_finish");
+    auto boss = std::make_unique<hz::doc::ExtrudeFeature>(sketch, Vec3::UnitX, 1.0);
+    sketch->addEntity(std::make_shared<hz::draft::DraftCircle>(Vec2(0, 60), 3.0));
+    boss->setOperation(hz::doc::BodyOperation::NewBody);
+    doc.featureTree().addFeature(std::move(boss));
+    doc.featureTree().markChanged();
+    ASSERT_TRUE(doc.rebuildModel()) << doc.lastBuildMessage();
+    EXPECT_NEAR(heightOf(), 12.0, 0.1);
 }
 
 // Undoing the new sketch takes it away, and the window leaves it.

@@ -10,6 +10,7 @@ add_executable(hz_drafting_tests
     test_SketchPlaneEdgeCases.cpp
     test_DraftDocument.cpp
     test_Duplicates.cpp
+    test_CurveEntities.cpp
 )
 
 target_link_libraries(hz_drafting_tests

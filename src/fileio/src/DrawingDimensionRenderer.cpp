@@ -1,5 +1,6 @@
 #include "horizon/fileio/DrawingDimensionRenderer.h"
 
+#include <algorithm>
 #include <cmath>
 
 #include "horizon/drafting/DimensionStyle.h"
@@ -67,10 +68,10 @@ std::shared_ptr<draft::DraftLinearDimension> DrawingDimensionRenderer::render(
 
     auto dimension = std::make_shared<draft::DraftLinearDimension>(
         p1, p2, dimLinePoint, draft::DraftLinearDimension::Orientation::Aligned);
-    // On a view drawn at a scale, the sheet length is not the part's: state
-    // the length at 1:1, as the view drawn full size would.
-    if (std::abs(view.scale - 1.0) > 1e-12 && view.scale > 0.0) {
-        dimension->setTextOverride(style.formatLength((p2 - p1).length() / view.scale));
+    // The part's length: on the sheet the edge is as long only where it is drawn full size, square
+    // to the view and all of it.
+    if (std::abs((p2 - p1).length() - dim.value) > 1e-9 * std::max(1.0, dim.value)) {
+        dimension->setTextOverride(style.formatLength(dim.value));
     }
     return dimension;
 }

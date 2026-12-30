@@ -9,96 +9,102 @@
 #include <set>
 
 #include "horizon/modeling/FacePlane.h"
+#include "horizon/modeling/MateGeometry.h"
 #include "horizon/modeling/Naming.h"
+#include "horizon/modeling/PartPicks.h"
 #include "horizon/topology/Solid.h"
 #include "horizon/ui/FeatureForm.h"
 
 namespace hz::ui {
 
+namespace {
+
+/// A message of the window's (hz::ui::MainWindow), where these were first.
+QString said(const char* text) {
+    return QCoreApplication::translate("hz::ui::MainWindow", text);
+}
+
+/// What an edge is, and where.
+QString edgeText(const model::EdgePick& edge) {
+    const QString from = formatPoint(edge.from), to = formatPoint(edge.to);
+    const auto pieces = static_cast<int>(edge.edges.size());
+    if (!edge.isExact()) {
+        if (pieces > 1) {
+            return said(QT_TRANSLATE_NOOP("hz::ui::MainWindow", "a curve of %1 pieces, from %2"))
+                .arg(pieces)
+                .arg(from);
+        }
+        return from + QStringLiteral(" – ") + to;
+    }
+    if (edge.frame && edge.frame->kind == model::MateFrameKind::Circle) {
+        const bool isClosed = pieces == 1 && (edge.to - edge.from).length() < 1e-9;
+        const QString radius = QString::number(edge.frame->radius, 'g', 6);
+        if (isClosed) {
+            return said(QT_TRANSLATE_NOOP("hz::ui::MainWindow", "a circle of radius %1 around %2"))
+                .arg(radius, formatPoint(edge.frame->origin));
+        }
+        if (pieces == 1) {
+            return said(QT_TRANSLATE_NOOP("hz::ui::MainWindow", "an arc of radius %1, %2 – %3"))
+                .arg(radius, from, to);
+        }
+    }
+    if (pieces > 1) {
+        return said(QT_TRANSLATE_NOOP("hz::ui::MainWindow", "%1 edges of two faces, from %2"))
+            .arg(pieces)
+            .arg(from);
+    }
+    if (edge.isStraight) return from + QStringLiteral(" – ") + to;
+    return said(QT_TRANSLATE_NOOP("hz::ui::MainWindow", "a curve, %1 – %2")).arg(from, to);
+}
+
+/// What a face is, and where.
+QString faceText(const model::FacePick& face) {
+    const QString middle = formatPoint(face.middle);
+    if (const model::MateFrame* plane = face.plane()) {
+        return said(QT_TRANSLATE_NOOP("hz::ui::MainWindow", "facing %1 at %2"))
+            .arg(formatPoint(plane->direction), middle);
+    }
+    if (face.isExact() && face.frame) {
+        const QString radius = QString::number(face.frame->radius, 'g', 6);
+        switch (face.frame->kind) {
+            case model::MateFrameKind::Cylindrical:
+                return said(QT_TRANSLATE_NOOP("hz::ui::MainWindow",
+                                              "a cylinder of radius %1, at %2"))
+                    .arg(radius, middle);
+            case model::MateFrameKind::Spherical:
+                return said(QT_TRANSLATE_NOOP("hz::ui::MainWindow", "a sphere of radius %1, at %2"))
+                    .arg(radius, middle);
+            case model::MateFrameKind::Conical:
+                return said(QT_TRANSLATE_NOOP("hz::ui::MainWindow", "a cone, at %1")).arg(middle);
+            default:
+                break;
+        }
+    }
+    if (face.faces.size() > 1) {
+        return said(
+                   QT_TRANSLATE_NOOP("hz::ui::MainWindow", "a curved face of %1 facets, around %2"))
+            .arg(static_cast<int>(face.faces.size()))
+            .arg(middle);
+    }
+    return said(QT_TRANSLATE_NOOP("hz::ui::MainWindow", "a curved face, at %1")).arg(middle);
+}
+
+}  // namespace
+
 PickList edgesOf(const topo::Solid& solid) {
     PickList list;
-    std::map<std::string, size_t> rowOf;
-    std::vector<int> pieces;
-    for (const auto& edge : solid.edges()) {
-        const topo::HalfEdge* he = edge.halfEdge;
-        if (!edge.topoId.isValid() || !he || !he->origin || !he->next || !he->next->origin) {
-            continue;
-        }
-        if (edge.topoId.tag().find("/seam:") != std::string::npos) continue;
-        const std::string logical = model::logicalEdge(edge.topoId.tag());
-        const auto found = rowOf.find(logical);
-        if (found != rowOf.end()) {
-            ++pieces[found->second];
-            continue;
-        }
-        rowOf.emplace(logical, list.ids.size());
-        pieces.push_back(1);
-        list.ids.push_back(topo::TopologyID::fromTag(logical));
-        list.items.emplace_back(formatPoint(he->origin->point) + QStringLiteral(" – ") +
-                                    formatPoint(he->next->origin->point),
-                                QString::fromStdString(logical));
-    }
-    for (size_t row = 0; row < pieces.size(); ++row) {
-        if (pieces[row] < 2) continue;
-        auto& text = list.items[row].first;
-        text = QCoreApplication::translate("hz::ui::MainWindow", "a curve of %1 pieces, from %2")
-                   .arg(pieces[row])
-                   .arg(text.section(QStringLiteral(" – "), 0, 0));
+    for (const model::EdgePick& edge : model::edgePicks(solid)) {
+        list.ids.push_back(topo::TopologyID::fromTag(edge.name));
+        list.items.emplace_back(edgeText(edge), QString::fromStdString(edge.name));
     }
     return list;
 }
 
 PickList facesOf(const topo::Solid& solid) {
     PickList list;
-    const double outward = model::outwardSign(solid);
-    struct Curved {
-        int facets = 0;
-        math::Vec3 centre;  ///< the sum of its facets' middles
-    };
-    std::map<std::string, size_t> rowOf;
-    std::map<size_t, Curved> curvedRows;
-    for (const auto& face : solid.faces()) {
-        if (!face.topoId.isValid() || !face.outerLoop || !face.outerLoop->halfEdge) continue;
-        // Newell's normal and the vertex average of the outer loop.
-        math::Vec3 normal, centre;
-        int count = 0;
-        const topo::HalfEdge* start = face.outerLoop->halfEdge;
-        const topo::HalfEdge* he = start;
-        do {
-            if (!he->origin || !he->next || !he->next->origin) break;
-            const math::Vec3& a = he->origin->point;
-            const math::Vec3& b = he->next->origin->point;
-            normal.x += (a.y - b.y) * (a.z + b.z);
-            normal.y += (a.z - b.z) * (a.x + b.x);
-            normal.z += (a.x - b.x) * (a.y + b.y);
-            centre = centre + a;
-            ++count;
-            he = he->next;
-        } while (he && he != start && count < 100000);
-        if (count == 0 || normal.length() < 1e-12) continue;
-        // A curved face in facets once, as the face (Stable names).
-        const std::string logical = model::logicalFace(face.topoId.tag());
-        const auto found = rowOf.find(logical);
-        if (found != rowOf.end()) {
-            Curved& curved = curvedRows[found->second];
-            ++curved.facets;
-            curved.centre = curved.centre + centre / count;
-            continue;
-        }
-        rowOf.emplace(logical, list.ids.size());
-        curvedRows[list.ids.size()] = Curved{1, centre / count};
-        list.ids.push_back(topo::TopologyID::fromTag(logical));
-        list.items.emplace_back(
-            QCoreApplication::translate("hz::ui::MainWindow", "facing %1 at %2")
-                .arg(formatPoint(normal.normalized() * outward), formatPoint(centre / count)),
-            QString::fromStdString(logical));
-    }
-    for (const auto& [row, curved] : curvedRows) {
-        if (curved.facets < 2) continue;
-        list.items[row].first = QCoreApplication::translate("hz::ui::MainWindow",
-                                                            "a curved face of %1 facets, around %2")
-                                    .arg(curved.facets)
-                                    .arg(formatPoint(curved.centre / curved.facets));
+    for (const model::FacePick& face : model::facePicks(solid)) {
+        list.ids.push_back(topo::TopologyID::fromTag(face.name));
+        list.items.emplace_back(faceText(face), QString::fromStdString(face.name));
     }
     return list;
 }
@@ -212,27 +218,38 @@ int clickedFlatFace(const std::vector<FlatFace>& faces,
     return otherwise;
 }
 
-std::optional<math::Vec3> clickedDirection(const topo::Solid& solid,
-                                           const std::vector<ViewportWidget::ModelPick>& picks) {
+std::optional<model::MateFrame> clickedAxis(const topo::Solid& solid,
+                                            const std::vector<ViewportWidget::ModelPick>& picks) {
     for (const auto& pick : picks) {
-        if (pick.owner != 0) continue;
+        if (pick.owner != 0 || pick.tag.empty()) continue;
+        std::optional<model::MateFrame> frame;
         if (pick.edge) {
+            std::vector<const topo::Edge*> edges;
             for (const auto& edge : solid.edges()) {
-                const topo::HalfEdge* he = edge.halfEdge;
-                if (edge.topoId.tag() != pick.tag || !he || !he->origin || !he->next ||
-                    !he->next->origin) {
-                    continue;
+                if (edge.alive && model::logicalEdge(edge.topoId.tag()) == pick.tag) {
+                    edges.push_back(&edge);
                 }
-                const math::Vec3 along = he->next->origin->point - he->origin->point;
-                if (along.length() > 1e-12) return along.normalized();
             }
-            continue;
+            frame = model::MateGeometry::frameForEdges(edges);
+            if (frame && frame->kind == model::MateFrameKind::Line) {
+                // From its first end to its second.
+                const topo::HalfEdge* he = edges.front()->halfEdge;
+                const math::Vec3 along = he->next->origin->point - he->origin->point;
+                if (along.dot(frame->direction) < 0.0) frame->direction = frame->direction * -1.0;
+            }
+        } else if (const topo::Face* face = model::findFace(solid, pick.tag)) {
+            frame = model::MateGeometry::frameForFace(*face);
         }
-        for (const auto& face : planarFacesOf(solid)) {
-            if (face.tag == pick.tag) return face.plane.normal();
-        }
+        // A ball has no direction, nor has what is neither flat nor round.
+        if (frame && frame->kind != model::MateFrameKind::Spherical) return frame;
     }
     return std::nullopt;
+}
+
+std::optional<math::Vec3> clickedDirection(const topo::Solid& solid,
+                                           const std::vector<ViewportWidget::ModelPick>& picks) {
+    const auto axis = clickedAxis(solid, picks);
+    return axis ? std::optional(axis->direction) : std::nullopt;
 }
 
 namespace {
