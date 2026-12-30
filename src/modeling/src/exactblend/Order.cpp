@@ -114,7 +114,8 @@ std::vector<Chosen> chosenOf(const std::vector<Taken>& edges) {
     for (const Taken& one : edges) {
         const bool own = one.along == one.edge().halfEdge;
         chosen.push_back({one.edge().topoId, own ? one.size : Sizes{one.size[1], one.size[0]},
-                          own ? one.stops : turned(one.stops), one.name, one.followed});
+                          own ? one.stops : turned(one.stops), one.name, one.followed,
+                          one.fromItsEnd});
     }
     return chosen;
 }
