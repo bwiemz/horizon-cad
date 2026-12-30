@@ -4,6 +4,7 @@
 #include <cmath>
 #include <limits>
 
+#include "horizon/geometry/curves/Line2D.h"
 #include "horizon/geometry/curves/Nurbs2D.h"
 #include "horizon/geometry/surfaces/AnalyticSurfaces.h"
 
@@ -223,6 +224,17 @@ std::optional<double> pointBeyond(const geo::Surface& surface, bool alongU, bool
     return runsAlongPoint(surface, a, b, allowance) ? std::make_optional(end) : std::nullopt;
 }
 
+int loopSamplesFor(const std::vector<const HalfEdge*>& ring, const geo::Surface& surface) {
+    // Its ends and three between: enough to see on which side of another loop one is that touches
+    // it at a corner or half way.
+    constexpr int kStraight = 5;
+    const bool isStraight = surface.kind() == geo::SurfaceKind::Plane &&
+                            std::all_of(ring.begin(), ring.end(), [](const HalfEdge* h) {
+                                return dynamic_cast<const geo::Line2D*>(h->pcurve.get()) != nullptr;
+                            });
+    return isStraight ? kStraight : kLoopSamples;
+}
+
 double loopSampleParameter(const HalfEdge& h, int i, int samples) {
     return h.pcurveStart + (h.pcurveEnd - h.pcurveStart) * i / (samples - 1);
 }
@@ -417,15 +429,13 @@ bool leavesRange(const LoopPolygon& loop, const geo::Surface& surface, double al
 
 namespace {
 
-/// The places of @p along between its ends that its curve is to be seen at where a chord of it goes
-/// past knots, in order: a curve of many spans may wind about within one.
-std::vector<Vec2> betweenKnots(const LoopSegment& along) {
+/// The places of @p along, a chord of @p spline, between its ends that the curve is to be seen at
+/// where the chord goes past knots, in order: a curve of many spans may wind about within one.
+std::vector<Vec2> betweenKnots(const LoopSegment& along, const geo::Nurbs2D& spline) {
     std::vector<Vec2> places;
-    const auto* spline = dynamic_cast<const geo::Nurbs2D*>(along.curve);
-    if (spline == nullptr) return places;
     const double lo = std::min(along.t0, along.t1), hi = std::max(along.t0, along.t1);
     std::vector<double> stops{lo};
-    for (const double knot : spline->curve().knots()) {
+    for (const double knot : spline.curve().knots()) {
         if (knot > stops.back() && knot < hi) stops.push_back(knot);
     }
     if (stops.size() == 1) return places;
@@ -447,13 +457,22 @@ double signedArea(const LoopPolygon& loop) {
     // About the first point: far from the origin the products would lose their precision.
     const Vec2 o = loop.front().a;
     double twice = 0.0;
+    // Asked once for the chords of one curve, which come one after the other.
+    const geo::Curve2D* curve = nullptr;
+    const geo::Nurbs2D* spline = nullptr;
     for (size_t i = 0; i < loop.size(); ++i) {
+        if (loop[i].curve != curve) {
+            curve = loop[i].curve;
+            spline = dynamic_cast<const geo::Nurbs2D*>(curve);
+        }
         Vec2 p = loop[i].a - o;
         const Vec2 q = loop[i].b - o;
-        for (const Vec2& between : betweenKnots(loop[i])) {
-            const Vec2 next = between - o;
-            twice += p.x * next.y - next.x * p.y;
-            p = next;
+        if (spline != nullptr) {
+            for (const Vec2& between : betweenKnots(loop[i], *spline)) {
+                const Vec2 next = between - o;
+                twice += p.x * next.y - next.x * p.y;
+                p = next;
+            }
         }
         twice += p.x * q.y - q.x * p.y;
         // The jump from one pcurve's end to the next one's start: nothing but rounding on most

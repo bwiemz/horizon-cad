@@ -1157,8 +1157,9 @@ private:
         region.undivided = true;
         for (std::size_t l = 0; l < domain_.rings.size(); ++l) {
             RegionLoop loop;
+            const std::size_t chords = domain_.loops[l].size() / domain_.rings[l].size();  // each
             for (std::size_t k = 0; k < domain_.rings[l].size(); ++k) {
-                const Vec2 shift = domain_.loops[l][k * (topo::kLoopSamples - 1)].shift;
+                const Vec2 shift = domain_.loops[l][k * chords].shift;
                 for (auto& [arc, forward] : piecesAlong(*domain_.rings[l][k])) {
                     loop.sides.push_back(sideOf(arc, forward != reversed, shift));
                 }

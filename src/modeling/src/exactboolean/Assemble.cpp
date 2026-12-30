@@ -1562,8 +1562,8 @@ void orderLoops(topo::Face& face, const math::ModelTolerance& tolerance) {
         topo::LoopPolygon chain;
         // One that winds round its surface is an end of it. One through both its poles bounds what
         // is on either side of it: the face's, if it can.
-        if (!topo::unwrapLoop(ring, topo::kLoopSamples, surface, topo::uPeriod(surface),
-                              topo::vPeriod(surface), allowances, chain,
+        if (!topo::unwrapLoop(ring, topo::loopSamplesFor(ring, surface), surface,
+                              topo::uPeriod(surface), topo::vPeriod(surface), allowances, chain,
                               topo::loopSense(face, true))) {
             return true;
         }

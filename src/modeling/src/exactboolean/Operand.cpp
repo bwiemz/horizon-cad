@@ -415,8 +415,8 @@ FaceDomain layOut(const topo::Face& face, const math::ModelTolerance& tolerance,
         }
         if (!addSides(ring, domain.sides)) return refuse("an edge of it is not finite");
         topo::LoopPolygon loop;
-        if (!topo::unwrapLoop(ring, topo::kLoopSamples, surface, periodU, periodV, allowances, loop,
-                              topo::loopSense(face, outer))) {
+        if (!topo::unwrapLoop(ring, topo::loopSamplesFor(ring, surface), surface, periodU, periodV,
+                              allowances, loop, topo::loopSense(face, outer))) {
             return refuse("a loop of it closes only after winding round its surface");
         }
         if (!std::all_of(loop.begin(), loop.end(), [](const topo::LoopSegment& s) {

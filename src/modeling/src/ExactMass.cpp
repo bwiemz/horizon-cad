@@ -744,8 +744,8 @@ private:
                 allowances.push_back(topo::joinAllowance(*h, tolerance_));
             }
             topo::LoopPolygon poly;
-            if (!topo::unwrapLoop(ring, topo::kLoopSamples, s, periodU, periodV, allowances, poly,
-                                  topo::loopSense(face_, outer))) {
+            if (!topo::unwrapLoop(ring, topo::loopSamplesFor(ring, s), s, periodU, periodV,
+                                  allowances, poly, topo::loopSense(face_, outer))) {
                 problem = "a loop of it closes only after winding round its surface";
                 return false;
             }
@@ -767,7 +767,7 @@ private:
     /// parameter.
     bool addLoop(const std::vector<const HalfEdge*>& ring, const topo::LoopPolygon& poly,
                  std::string& problem) {
-        const std::size_t perEdge = static_cast<std::size_t>(topo::kLoopSamples - 1);
+        const std::size_t perEdge = poly.size() / ring.size();
         // The loop's extent, and where its inner integrals start: its least inner parameter, so
         // that a side along that parameter line adds nothing.
         Vec2 lo = poly.front().a;
