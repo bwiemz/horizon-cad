@@ -10,19 +10,27 @@
 #include <string>
 #include <vector>
 
+#include "../PortableRandom.h"
 #include "../TimeLimits.h"
 #include "ExactBooleanCases.h"
+#include "ExactDrilledShaft.h"
 #include "ExactShapes.h"
 #include "ExactSweptParts.h"
 #include "ExactViewCases.h"
 #include "ExactViewPicture.h"
 #include "exactboolean/Operand.h"
+#include "exactboolean/Probe.h"
 #include "exactview/Close.h"
 #include "exactview/Flat.h"
 #include "exactview/Hidden.h"
+#include "horizon/drafting/DraftLine.h"
+#include "horizon/drafting/DraftSpline.h"
 #include "horizon/geometry/curves/AnalyticCurves.h"
+#include "horizon/math/Mat4.h"
 #include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/ExactPrimitives.h"
+#include "horizon/modeling/ExactSweep.h"
+#include "horizon/modeling/Pattern.h"
 
 namespace {
 
@@ -96,6 +104,14 @@ struct Shown {
     }
 };
 
+/// Whether one of @p lines passes within @p near of @p at in the view.
+bool passes(const std::vector<ViewLine>& lines, const Vec3& at, double near) {
+    return std::any_of(lines.begin(), lines.end(), [&](const ViewLine& line) {
+        const FlatPiece& piece = line.piece;
+        return hz::model::exact::nearestOn(*piece.curve, piece.lo, piece.hi, at).distance <= near;
+    });
+}
+
 SolidPtr combined(const SolidPtr& a, const SolidPtr& b, BooleanType how) {
     auto made = hz::model::exact::combine(*a, *b, how);
     EXPECT_EQ(made.outcome, BooleanOutcome::Made) << made.reason;
@@ -154,6 +170,18 @@ TEST(ExactViewClose, ArcsOfNearlyOneCircleRunTogether) {
     }
     EXPECT_NEAR(from, 1, 1e-3);
     EXPECT_NEAR(to, 3, 1e-3);
+}
+
+TEST(ExactViewClose, ArcsSideBySideAreToldApartAtOnce) {
+    // One a little farther off than is asked for, all the way: near enough to be one with the
+    // other, or not. Halved until nothing but points are left, the first would take a million
+    // steps.
+    const double near = 1e-6;
+    const auto one = closeStretches(arc(0, 5, 0, 1), arc(0, 5 + 1.5 * near, 0, 1), near);
+    ASSERT_EQ(one.size(), 1U);
+    EXPECT_TRUE(one[0].together);
+    EXPECT_NEAR(one[0].to - one[0].from, 1.0, 1e-6);
+    EXPECT_TRUE(closeStretches(arc(0, 5, 0, 1), arc(0, 5 + 2.5 * near, 0, 1), near).empty());
 }
 
 TEST(ExactViewClose, ArcsThatCrossAreCloseAtTheCrossing) {
@@ -326,6 +354,220 @@ TEST(ExactViewHidden, TwoBodiesFlushWithOneAnotherAreBothSeen) {
             const Vec3 at = line.piece.placeAt(0.5 * (line.piece.lo + line.piece.hi));
             if (std::abs(at.y) < 1e-9) {
                 EXPECT_TRUE(line.visible) << line.source.tag();
+            }
+        }
+    }
+}
+
+TEST(ExactViewHidden, ASideThatIsFlatForAPlaceHasItsOutline) {
+    // Three control points in a row: the side of this rod does not bend where it turns from the
+    // viewer, and does farther off.
+    const std::vector<Vec2> round = {{-30, -20}, {0, -20}, {30, -20}, {40, 0},
+                                     {30, 20},   {0, 20},  {-30, 20}, {-40, 0}};
+    hz::model::SweepPath up;
+    up.curves = {std::make_shared<hz::draft::DraftLine>(Vec2(0, 0), Vec2(0, 10))};
+    up.plane = hz::draft::SketchPlane({0, 0, 0}, {0, -1, 0}, {1, 0, 0});
+    std::string why;
+    const SolidPtr rod =
+        hz::model::exact::sweep({std::make_shared<hz::draft::DraftSpline>(round, true)},
+                                hz::draft::SketchPlane(), up, "rod", &why);
+    ASSERT_NE(rod, nullptr) << why;
+    for (const double way : {1.0, -1.0}) {
+        const Shown shown({rod.get()}, ViewProjection{{0, 0, 0}, {way, 0, 0}, {0, 0, 1}});
+        for (const double x : {-20.0, 20.0}) {
+            EXPECT_TRUE(passes(shown.drawn(true), {x, 5, 0}, 1e-6)) << way << ", " << x;
+        }
+    }
+}
+
+TEST(ExactViewHidden, AStretchedRingsBorderIsSeenAllRound) {
+    // A B-spline surface, seen level: its outlines cross one another, and past that each is a
+    // border no more, or is one.
+    const double ring = 14.0, tube = 4.0, stretch = 1.4;
+    const SolidPtr round = named(hz::model::exact::makeTorus(
+        hz::geo::Frame::fromAxis({0, 0, 0}, {0, 0, 1}, {1, 0, 0}), ring, tube));
+    std::string why;
+    const SolidPtr part =
+        hz::model::Pattern::transformed(*round, hz::math::Mat4::scale({1, stretch, 1}), &why);
+    ASSERT_NE(part, nullptr) << why;
+    for (const Vec3& way : {Vec3(-1, 0, 0), Vec3(0, 1, 0), Vec3(-1, 1, 0), Vec3(1, 1, 0)}) {
+        const Shown shown({part.get()}, ViewProjection{{0, 0, 0}, way, {0, 0, 1}});
+        // How far a circle of radius 1 round the axis, stretched, reaches to the right.
+        const double reach = std::hypot(way.y, stretch * way.x) / way.length();
+        for (int k = 1; k < 24; ++k) {
+            const double y = tube * (k / 12.0 - 1.0);
+            const double x = (ring + std::sqrt(tube * tube - y * y)) * reach;
+            for (const double side : {-1.0, 1.0}) {
+                EXPECT_TRUE(passes(shown.drawn(true), {side * x, y, 0}, 1e-3))
+                    << way.x << " " << way.y << ": " << side * x << ", " << y;
+            }
+        }
+        // Nor is anything seen there that is behind it: the inside of the tube's ends.
+        const double inside = (ring + 0.5 * tube) * reach;
+        for (const double side : {-1.0, 1.0}) {
+            EXPECT_FALSE(passes(shown.drawn(true), {side * inside, 0, 0}, 0.1));
+        }
+    }
+}
+
+TEST(ExactViewHidden, AWallHidesWhatIsBehindItHoweverLittleTheViewIsTilted) {
+    // A plate 1 thick, and behind it on one base a block, whose own top is all but edge on: it is
+    // far in front of that for all that it is little above it.
+    SolidPtr part = named(block({0, 0, 0}, {1, 20, 12}));
+    part = combined(part, hz::boolean_cases::renamed(block({0.5, 0, 0}, {20, 20, 1}), "base"),
+                    BooleanType::Union);
+    part = combined(part, hz::boolean_cases::renamed(block({2, 5, 0.5}, {18, 15, 8}), "lump"),
+                    BooleanType::Union);
+    std::mt19937 rng(5);
+    const hz::test::Uniform power(-7.0, -3.5);
+    for (int k = 0; k < 400; ++k) {
+        const Vec3 tilt = hz::boolean_cases::randomDirection(rng) * std::pow(10.0, power(rng));
+        const Shown shown({part.get()}, ViewProjection{{0, 0, 0}, Vec3(1, 0, 0) + tilt, {0, 0, 1}});
+        for (const ViewLine& line : shown.drawn(true)) {
+            const Vec3 at = line.piece.curve->evaluate(0.5 * (line.piece.lo + line.piece.hi));
+            const bool isOnTheWall = at.x < -0.5 && at.x > -19.5 && at.y > 0.5 && at.y < 11.5;
+            EXPECT_FALSE(isOnTheWall)
+                << tilt.x << " " << tilt.y << " " << tilt.z << ": " << line.source.tag();
+        }
+    }
+}
+
+TEST(ExactViewHidden, AnEdgeRightUnderASeamIsHidden) {
+    // A cone cut out of the end of a cylinder: seen from the front, its base is all but edge on and
+    // its side turns away, so that neither tells whether the edge between them is seen; and in
+    // front of it is the cylinder's seam.
+    const SolidPtr post = named(hz::model::exact::makeCylinder(
+        hz::geo::Frame::fromAxis({4, 2, 1}, {0, 0, 1}, {0, -1, 0}), 3.0, 2.0));
+    const SolidPtr cone = hz::boolean_cases::renamed(
+        hz::model::exact::makeCone(hz::geo::Frame::fromAxis({4, 2, 0}, {1, 0, 0}, {0, 0, 1}), 3.0,
+                                   1.0, 6.0),
+        "cone");
+    const SolidPtr part = combined(post, cone, BooleanType::Subtract);
+    for (const Vec3& way : {Vec3(-2.51418972722e-07, 1.0, 9.67524718028e-07), Vec3(0, 1, 0)}) {
+        const Shown shown({part.get()}, ViewProjection{{0, 0, 0}, way, {0, 0, 1}});
+        for (const double z : {1.3, 2.0, 2.6}) {
+            EXPECT_FALSE(passes(shown.drawn(true), {4, z, 0}, 1e-3)) << way.x << ", " << z;
+            EXPECT_TRUE(passes(shown.drawn(false), {4, z, 0}, 1e-3)) << way.x << ", " << z;
+        }
+    }
+}
+
+TEST(ExactViewHidden, AnEdgeThatAllButTouchesABorderIsHidden) {
+    // Two balls grown together. Where the edge between them comes nearest to the front one's border
+    // it is some thousandths behind it, which in the view is a few tolerances inside: it is hidden
+    // all round, and a line of sight right beside that place would miss the ball.
+    const double lean = 0.5, apart = 7.0;
+    const auto ball = [](const Vec3& at, double radius, const std::string& name) {
+        return hz::boolean_cases::renamed(
+            hz::model::exact::makeSphere(hz::geo::Frame::fromAxis(at, {0, 0, 1}, {1, 0, 0}),
+                                         radius),
+            name);
+    };
+    const SolidPtr front = ball({0, 0, 0}, 5.0, "front");
+    for (int k = 0; k < 48; ++k) {
+        // The other ball anywhere round it as it is seen, so that place is anywhere along the edge.
+        const double turned = 2.0 * kPi * k / 48.0;
+        const double wide =
+            lean - std::array{0.0005, 0.0016, 0.003}[static_cast<std::size_t>(k % 3)];
+        const Vec3 out(0.0, std::sin(turned), std::cos(turned));
+        const Vec3 way = Vec3(-std::sin(lean), 0, 0) + out * std::cos(lean);
+        const SolidPtr part =
+            combined(front, ball(way * apart, std::sqrt(74.0 - 70.0 * std::cos(wide)), "back"),
+                     BooleanType::Union);
+        const Shown shown({part.get()}, ViewProjection{{0, 0, 0}, {-1, 0, 0}, {0, 0, 1}});
+        const Vec3 middle = way * (5.0 * std::cos(wide));
+        const Vec3 near = Vec3(std::cos(lean), 0, 0) + out * std::sin(lean);
+        const Vec3 aside(0.0, std::cos(turned), -std::sin(turned));
+        for (const double turn : {-2.8, -2.0, -1.2, -0.4, 0.4, 1.2, 2.0, 2.8}) {
+            const Vec3 at =
+                middle + (near * std::cos(turn) + aside * std::sin(turn)) * (5.0 * std::sin(wide));
+            const Vec3 flat = shown.plane.flat(at);
+            EXPECT_FALSE(passes(shown.drawn(true), flat, 1e-3)) << k << ": " << turn;
+            EXPECT_TRUE(passes(shown.drawn(false), flat, 1e-3)) << k << ": " << turn;
+        }
+    }
+}
+
+TEST(ExactViewHidden, AnEdgeRightUnderACornerIsHiddenPastIt) {
+    // The far edge of a pocket's floor, looked at so that it lies a few tolerances under the edge
+    // over the pocket's near side, and past the end of that under the top.
+    const SolidPtr whole = named(hz::model::exact::makeCone(
+        hz::geo::Frame::fromAxis({3, 0, 3}, {0, 0, 1}, {1, 0, 0}), 5.0, 4.0, 1.0));
+    const SolidPtr pocket = hz::boolean_cases::renamed(block({0, 3, 2}, {2, 4, 5}), "pocket");
+    const SolidPtr part = combined(whole, pocket, BooleanType::Subtract);
+    const Shown shown(
+        {part.get()},
+        ViewProjection{
+            {0, 0, 0}, {-0.99997646254586237, 1.0000192239850292, -1.0000087422338289}, {0, 0, 1}});
+    for (const double x : {1.2, 1.5, 1.8}) {
+        const Vec3 at = shown.plane.flat({x, 4, 3});
+        EXPECT_FALSE(passes(shown.drawn(true), at, 1e-3)) << x;
+        EXPECT_TRUE(passes(shown.drawn(false), at, 1e-3)) << x;
+    }
+}
+
+TEST(ExactViewHidden, TheFaceThatIsAllButEdgeOnDoesNotHideItsNearEdge) {
+    // The wide end of a cone looks to the right, all but edge on, and a second body stands out of
+    // it farther back. What of the end is ten tolerances beside its near edge in the view is behind
+    // that body.
+    const SolidPtr end = named(hz::model::exact::makeCone(
+        hz::geo::Frame::fromAxis({1, 0, 3}, {1, 0, 0}, {0, 0, 1}), 2.0, 3.0, 1.0));
+    const SolidPtr back = hz::boolean_cases::renamed(
+        hz::model::exact::makeCone(hz::geo::Frame::fromAxis({4, 0, 4}, {0, 1, 0}, {1, 0, 0}), 3.0,
+                                   0.0, 3.0),
+        "back");
+    const SolidPtr part = combined(end, back, BooleanType::Union);
+    const Shown shown(
+        {part.get()},
+        ViewProjection{
+            {0, 0, 0}, {-2.50942257449e-06, 0.999996275353, 8.93475268036e-06}, {0, 0, 1}});
+    int near = 0;
+    for (const ViewLine& line : shown.view.lines) {
+        const Vec3 at = line.piece.placeAt(0.5 * (line.piece.lo + line.piece.hi));
+        if (line.kind != Kind::Edge || std::abs(at.x - 2.0) > 1e-6 || at.y > -1.0) continue;
+        EXPECT_TRUE(line.visible) << line.source.tag();
+        ++near;
+    }
+    EXPECT_EQ(near, 1);
+}
+
+TEST(ExactViewHidden, WhereARoundingTurnsUnderTheShaftItIsHidden) {
+    // The outline of a rounded rim, seen from the front, goes under the shaft at a cusp of the
+    // shaft's own.
+    const SolidPtr part = hz::view_cases::drilledShaft(12.0, 10.0, 3.0, {6.0}, 1.0);
+    ASSERT_NE(part, nullptr);
+    const Shown shown({part.get()}, ViewProjection{{0, 0, 0}, {0, 1, 0}, {0, 0, 1}});
+    const Vec3 under(9.52284, 9.87882, 0.0);
+    EXPECT_FALSE(passes(shown.drawn(true), under, 0.02));
+    EXPECT_TRUE(passes(shown.drawn(false), under, 1e-3));
+}
+
+TEST(ExactViewHidden, ACutRingsEndsAreSeenHoweverLittleTheViewIsTilted) {
+    // Half a ring, seen all but square to the cut: where the tube turns from the viewer is so near
+    // the ends' edges that it is one with them for a part of the way, and farther off for the rest.
+    const double ring = 14.0, tube = 9.0;
+    const SolidPtr whole = named(hz::model::exact::makeTorus(
+        hz::geo::Frame::fromAxis({0, 0, 0}, {0, 0, 1}, {1, 0, 0}), ring, tube));
+    const SolidPtr part =
+        combined(whole, named(block({0, -100, -100}, {100, 100, 100})), BooleanType::Subtract);
+    std::vector<Vec3> tilts = {
+        {0, -2.85e-8, 3.72e-8}, {0, 1.1e-7, -1.3e-7}, {0, 0, -1.3e-7}, {0, 1.1e-7, 0}};
+    std::mt19937 rng(3);
+    const hz::test::Uniform power(-8.0, -5.5);
+    const hz::test::Uniform angle(0.0, 2.0 * kPi);
+    for (int k = 0; k < 30; ++k) {
+        const double tilt = std::pow(10.0, power(rng));
+        const double a = angle(rng);
+        tilts.push_back({0, tilt * std::cos(a), tilt * std::sin(a)});
+    }
+    for (const Vec3& tilt : tilts) {
+        const Shown shown({part.get()}, ViewProjection{{0, 0, 0}, Vec3(1, 0, 0) + tilt, {0, 0, 1}});
+        for (int k = 0; k < 12; ++k) {
+            const double a = -1.5 + 3.0 * k / 11.0;
+            for (const double side : {-1.0, 1.0}) {
+                const Vec3 at(side * (ring + tube * std::cos(a)), tube * std::sin(a), 0.0);
+                EXPECT_TRUE(passes(shown.drawn(true), at, 1e-4))
+                    << tilt.y << " " << tilt.z << ": " << at.x << ", " << at.y;
             }
         }
     }

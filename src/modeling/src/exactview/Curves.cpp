@@ -12,6 +12,7 @@
 
 #include "../exactboolean/Extents.h"
 #include "../exactboolean/Probe.h"
+#include "Close.h"
 #include "horizon/geometry/curves/Curve2D.h"
 #include "horizon/geometry/curves/Curve3.h"
 #include "horizon/geometry/intersect/Intersect.h"
@@ -32,6 +33,13 @@ namespace {
 constexpr double kSmoothTurn = 1.0 * math::kDegToRad;
 /// Where along an edge that is asked.
 constexpr std::array<double, 3> kSmoothPlaces = {0.17, 0.5, 0.83};
+/// Curves that stay within so many tolerances of one another are one where it cannot be told
+/// otherwise: a fitted curve stands off by up to one.
+constexpr double kClose = 4.0;
+/// Two curves that meet run along one another there where they are as close still so much of the
+/// one farther on.
+constexpr double kAlong = 0.01;
+constexpr std::array<double, 2> kBothWays = {1.0, -1.0};
 /// The count of a face's outlines begins at this angle.
 constexpr double kCountFrom = -157.5 * math::kDegToRad;
 /// What a face leans to the viewer by less than this is rounding.
@@ -41,37 +49,64 @@ Vec3 outward(const topo::Face& face, const Vec2& uv) {
     return face.exactSurface->normal(uv.x, uv.y) * (face.reversed ? -1.0 : 1.0);
 }
 
-/// How much @p face looks at the viewer beside its place @p uv, a step from there along @p into, a
-/// unit direction in it: above 0 where it does, below where it looks away, 0 where it is seen edge
-/// on. Where it turns from the viewer within the tolerance of @p uv it is what comes after that.
-double leanOf(const topo::Face& face, const Vec2& uv, const Vec3& into, const Vec3& toViewer,
-              double tolerance) {
+/// How much a face looks at the viewer at a place, and by how much more a step from there.
+struct Lean {
+    double here = 0.0, more = 0.0;
+};
+
+/// That of @p face at its place @p uv, for a step of @p reach along @p into, a unit direction in
+/// it.
+Lean leanAt(const topo::Face& face, const Vec2& uv, const Vec3& into, const Vec3& toViewer,
+            double reach) {
     const geo::Surface& surface = *face.exactSurface;
     const auto lean = [&](const Vec2& at) { return outward(face, at).dot(toViewer); };
-    const double here = lean(uv);
-    double change = 0.0;  // over the tolerance
+    Lean at{lean(uv), 0.0};
     const geo::SurfaceDerivatives d = surface.derivatives(uv.x, uv.y);
     const double uu = d.du.dot(d.du);
     const double vv = d.dv.dot(d.dv);
     const double both = d.du.dot(d.dv);
     const double area = uu * vv - both * both;
-    if (area > 1e-20 * uu * vv) {
-        constexpr double kStep = 4.0;  // tolerances
-        const double a = into.dot(d.du);
-        const double b = into.dot(d.dv);
-        const Vec2 by =
-            Vec2((a * vv - b * both) / area, (b * uu - a * both) / area) * (kStep * tolerance);
-        // Past the end of a surface there is nothing: there, how it changes up to its end.
-        const auto isOn = [](double x, const geo::Interval& range, bool periodic) {
-            return periodic || (x >= range.min && x <= range.max);
-        };
-        const Vec2 on = uv + by;
-        const bool goesOn = isOn(on.x, surface.uRange(), surface.periodicU()) &&
-                            isOn(on.y, surface.vRange(), surface.periodicV());
-        change = (goesOn ? lean(on) - here : here - lean(uv - by)) / kStep;
+    if (!(area > 1e-20 * uu * vv)) return at;
+    const double a = into.dot(d.du);
+    const double b = into.dot(d.dv);
+    const Vec2 by = Vec2((a * vv - b * both) / area, (b * uu - a * both) / area) * reach;
+    // Past the end of a surface there is nothing: there, how it changes up to its end.
+    const auto isOn = [](double x, const geo::Interval& range, bool periodic) {
+        return periodic || (x >= range.min && x <= range.max);
+    };
+    const Vec2 on = uv + by;
+    const bool goesOn = isOn(on.x, surface.uRange(), surface.periodicU()) &&
+                        isOn(on.y, surface.vRange(), surface.periodicV());
+    at.more = goesOn ? lean(on) - at.here : at.here - lean(uv - by);
+    return at;
+}
+
+/// How much @p face looks at the viewer beside its place @p uv, a step from there along @p into, a
+/// unit direction in it: above 0 where it does, below where it looks away, 0 where it is seen edge
+/// on. Where it turns from the viewer within the tolerance of @p uv it is what comes after that.
+double leanOf(const topo::Face& face, const Vec2& uv, const Vec3& into, const Vec3& toViewer,
+              double tolerance) {
+    // Where a B-spline has three control points in a row or more it is all but flat, and bends
+    // farther off: the last step is less than a hundredth of the part (a tolerance is 1e-7 of it).
+    constexpr std::array<double, 5> kFarther = {1.0, 10.0, 100.0, 1e3, 1e4};
+    constexpr double kStep = 4.0;  // tolerances
+    for (const double farther : kFarther) {
+        const Lean at = leanAt(face, uv, into, toViewer, kStep * farther * tolerance);
+        const double change = at.more / kStep;
+        const double lead = std::abs(at.here) > std::abs(change) ? at.here : change;
+        if (std::abs(lead) > kLevel) return lead;
     }
-    const double lead = std::abs(here) > std::abs(change) ? here : change;
-    return std::abs(lead) > kLevel ? lead : 0.0;
+    return 0.0;
+}
+
+/// leanOf() where @p face turns from the viewer so near @p uv that it is taken to do so there: what
+/// comes after that.
+double leanPast(const topo::Face& face, const Vec2& uv, const Vec3& into, const Vec3& toViewer,
+                double tolerance) {
+    constexpr double kStep = 16.0;  // tolerances
+    const Lean at = leanAt(face, uv, into, toViewer, kStep * tolerance);
+    const double lean = at.here + at.more;
+    return std::abs(lean) > kLevel ? lean : 0.0;
 }
 
 /// The middle of a stretch that is not at a round part of it, where a knot is likely.
@@ -98,7 +133,11 @@ struct Kept {
 class Finder {
 public:
     Finder(const Operand& part, const ViewPlane& plane, const math::ModelTolerance& tolerance)
-        : part_(part), plane_(plane), tolerance_(tolerance), cuts_(part.edges.size()) {
+        : part_(part),
+          plane_(plane),
+          tolerance_(tolerance),
+          cuts_(part.edges.size()),
+          alongEdge_(part.faces.size()) {
         for (std::size_t f = 0; f < part.faces.size(); ++f) places_[part.faces[f].face] = f;
     }
 
@@ -151,22 +190,22 @@ private:
     /// Whether @p e is a line on one face, there to cut it open and no edge of the part.
     bool isSeam(std::size_t e) const { return smooth_[e] != 0 && onOneFace(part_.edges[e]); }
 
-    /// Whether the point of face @p f at @p uv is inside it. A seam of it is no border: @p onSeam
-    /// is set where it is on one.
-    bool isWithin(std::size_t f, const Vec2& uv, bool& onSeam) const {
+    /// Where the point of face @p f at @p uv is. A seam of it is no border: it is inside there, and
+    /// @p onSeam is set.
+    Where whereIn(std::size_t f, const Vec2& uv, bool& onSeam) const {
         const FaceDomain& face = part_.faces[f];
         const Where where = pointInFace(face, uv, tolerance_.linear);
-        if (where != Where::On) return where == Where::Inside;
+        if (where != Where::On) return where;
         const Vec3 point = face.face->exactSurface->evaluate(uv.x, uv.y);
         for (const int e : part_.edgesOf[f]) {
             const EdgeDomain& edge = part_.edges[static_cast<std::size_t>(e)];
             const double own = tolerance_.effective(edge.edge->tolerance);
             if (!grown(edge.bounds, own).contains(point)) continue;
             if (nearestOn(*edge.edge->exactCurve, edge.lo, edge.hi, point).distance > own) continue;
-            if (!isSeam(static_cast<std::size_t>(e))) return false;
+            if (!isSeam(static_cast<std::size_t>(e))) return Where::On;
             onSeam = true;
         }
-        return onSeam;
+        return onSeam ? Where::Inside : Where::On;
     }
 
     /// Whether @p next, which runs along a seam, is one of @p kept: a B-spline surface that closes
@@ -180,13 +219,87 @@ private:
         });
     }
 
-    /// The parts of @p outline, of the face @p f, that are inside the face. The edges of the face
-    /// that it meets are cut there.
+    /// Where two curves in space meet: the parameters of each.
+    struct Met {
+        std::vector<double> a, b;
+    };
+
+    /// Where @p a and @p b meet, and where they begin and end to run together, within @p near.
+    /// Where they run along one another from there on, or it cannot be told whether they cross or
+    /// run together, also where they come close and part again: a place too many does no harm.
+    Met meet(const std::shared_ptr<const geo::Curve3>& a, const geo::Interval& onA,
+             const std::shared_ptr<const geo::Curve3>& b, const geo::Interval& onB,
+             const math::ModelTolerance& near) const {
+        Met all;
+        const auto met = geo::intersect::intersect(*a, onA, *b, onB, near);
+        for (const auto& p : met.points) {
+            all.a.push_back(p.tA);
+            all.b.push_back(p.tB);
+        }
+        for (const auto& o : met.overlaps) {
+            all.a.insert(all.a.end(), {o.onA.min, o.onA.max});
+            all.b.insert(all.b.end(), {o.onB.min, o.onB.max});
+        }
+        const double close = kClose * near.linear;
+        const auto runOn = [&](const auto& p) {
+            return std::any_of(kBothWays.begin(), kBothWays.end(), [&](double way) {
+                const double t = p.tA + way * kAlong * (onA.max - onA.min);
+                return t >= onA.min && t <= onA.max &&
+                       nearestOn(*b, onB.min, onB.max, a->evaluate(t)).distance <= close;
+            });
+        };
+        if (met.problem.empty() && std::none_of(met.points.begin(), met.points.end(), runOn)) {
+            return all;
+        }
+        const auto cutTo = [](const std::shared_ptr<const geo::Curve3>& curve,
+                              const geo::Interval& range) {
+            FlatPiece piece;
+            piece.curve = curve;
+            if (curve->kind() == geo::CurveKind::Nurbs) {
+                piece.curve = curve->toNurbs(range.min, range.max);
+            }
+            piece.lo = range.min;
+            piece.hi = range.max;
+            return piece;
+        };
+        for (const CloseStretch& one : closeStretches(cutTo(a, onA), cutTo(b, onB), close)) {
+            all.a.insert(all.a.end(), {one.from, one.to});
+            all.b.insert(all.b.end(), {one.otherFrom, one.otherTo});
+        }
+        return all;
+    }
+
+    /// Where each of @p outlines, of one face, meets another: past that the face may look the other
+    /// way beside it.
+    std::vector<std::vector<double>> crossings(const std::vector<geo::Outline>& outlines) const {
+        std::vector<std::vector<double>> at(outlines.size());
+        std::vector<math::BoundingBox> reach;
+        reach.reserve(outlines.size());
+        for (const geo::Outline& one : outlines) {
+            reach.push_back(grown(curveBounds(*one.curve, one.t0, one.t1), tolerance_.linear));
+        }
+        for (std::size_t i = 0; i < outlines.size(); ++i) {
+            for (std::size_t k = i + 1; k < outlines.size(); ++k) {
+                const geo::Outline& one = outlines[i];
+                const geo::Outline& other = outlines[k];
+                const bool areLines = one.curve->kind() == geo::CurveKind::Line &&
+                                      other.curve->kind() == geo::CurveKind::Line;
+                if (areLines || !reach[i].intersects(reach[k])) continue;
+                const Met met = meet(one.curve, {one.t0, one.t1}, other.curve, {other.t0, other.t1},
+                                     tolerance_);
+                at[i].insert(at[i].end(), met.a.begin(), met.a.end());
+                at[k].insert(at[k].end(), met.b.begin(), met.b.end());
+            }
+        }
+        return at;
+    }
+
+    /// The parts of @p outline, the one numbered @p line of the face @p f, that are inside the
+    /// face, cut at the places @p at too. The edges of the face that it meets are cut there.
     void addKept(std::size_t f, std::size_t line, const geo::Outline& outline,
-                 std::vector<Kept>& kept) {
+                 std::vector<double> at, std::vector<Kept>& kept) {
         const FaceDomain& face = part_.faces[f];
         const math::BoundingBox reach = curveBounds(*outline.curve, outline.t0, outline.t1);
-        std::vector<double> at;
         for (const int e : part_.edgesOf[f]) {
             const auto place = static_cast<std::size_t>(e);
             const EdgeDomain& edge = part_.edges[place];
@@ -195,21 +308,10 @@ private:
             math::ModelTolerance near = tolerance_;
             near.linear = tolerance_.effective(edge.edge->tolerance) + 0.1 * tolerance_.linear;
             if (!reach.intersects(grown(edge.bounds, near.linear))) continue;
-            const auto met =
-                geo::intersect::intersect(*outline.curve, {outline.t0, outline.t1},
-                                          *edge.edge->exactCurve, {edge.lo, edge.hi}, near);
-            if (!met.problem.empty()) {
-                note("an outline of face " + nameOf(*face.face) + " where it meets edge " +
-                     nameOf(*edge.edge) + ": " + met.problem);
-            }
-            for (const auto& p : met.points) {
-                at.push_back(p.tA);
-                cuts_[place].push_back(p.tB);
-            }
-            for (const auto& o : met.overlaps) {
-                at.insert(at.end(), {o.onA.min, o.onA.max});
-                cuts_[place].insert(cuts_[place].end(), {o.onB.min, o.onB.max});
-            }
+            const Met met = meet(outline.curve, {outline.t0, outline.t1}, edge.edge->exactCurve,
+                                 {edge.lo, edge.hi}, near);
+            at.insert(at.end(), met.a.begin(), met.a.end());
+            cuts_[place].insert(cuts_[place].end(), met.b.begin(), met.b.end());
         }
         std::sort(at.begin(), at.end());
         const bool turns = outline.closed && outline.curve->periodic();
@@ -226,7 +328,10 @@ private:
             double middle = middleOf(from, to);
             if (turns && middle > outline.t1) middle -= outline.t1 - outline.t0;
             Kept next{outline.curve, from, to, line, false};
-            if (!isWithin(f, outline.at(*face.face->exactSurface, middle), next.onSeam)) continue;
+            const Where where =
+                whereIn(f, outline.at(*face.face->exactSurface, middle), next.onSeam);
+            if (where == Where::On) alongEdge_[f].push_back(next);
+            if (where != Where::Inside) continue;
             if (next.onSeam && isThere(next, kept)) continue;
             kept.push_back(std::move(next));
         }
@@ -249,8 +354,9 @@ private:
         }
         out_.edgeOn[f] = found.edgeOn ? 1 : 0;
         std::vector<Kept> kept;
+        std::vector<std::vector<double>> at = crossings(found.curves);
         for (std::size_t k = 0; k < found.curves.size(); ++k) {
-            addKept(f, k, found.curves[k], kept);
+            addKept(f, k, found.curves[k], std::move(at[k]), kept);
         }
         if (kept.empty()) return;
         const std::vector<int> numbers = numbered(f, found, kept);
@@ -462,7 +568,14 @@ private:
         if (out_.edgeOn[f] != 0) return 0;
         const EdgePlace at = placeOn(side, t, tolerance_.linear);
         const Vec3 into = outward(*side.face, at.uv).cross(at.along);
-        const double lean = leanOf(*side.face, at.uv, into, plane_.toViewer, tolerance_.linear);
+        // An outline that runs along the edge is the edge, which has beside it what is past that.
+        const double near = kClose * tolerance_.effective(side.edge->tolerance);
+        const bool isOutline =
+            std::any_of(alongEdge_[f].begin(), alongEdge_[f].end(), [&](const Kept& one) {
+                return nearestOn(*one.curve, one.from, one.to, at.point).distance <= near;
+            });
+        const double lean = (isOutline ? leanPast : leanOf)(*side.face, at.uv, into,
+                                                            plane_.toViewer, tolerance_.linear);
         return lean > 0.0 ? 1 : lean < 0.0 ? -1 : 0;
     }
 
@@ -498,8 +611,9 @@ private:
     const Operand& part_;
     const ViewPlane& plane_;
     const math::ModelTolerance tolerance_;
-    std::vector<std::vector<double>> cuts_;  ///< of each edge, where an outline meets it
-    std::vector<char> smooth_, inFace_;      ///< of each edge
+    std::vector<std::vector<double>> cuts_;     ///< of each edge, where an outline meets it
+    std::vector<char> smooth_, inFace_;         ///< of each edge
+    std::vector<std::vector<Kept>> alongEdge_;  ///< of each face, what of its outlines is an edge
     std::unordered_map<const topo::Face*, std::size_t> places_;
     ViewCurves out_;
 };

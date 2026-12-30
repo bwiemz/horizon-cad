@@ -184,11 +184,27 @@ public:
         const double step =
             spacing * std::max(1.0, std::ceil((most - least) / spacing / kMostLines));
         for (double k = std::ceil(least / step); k * step < most; k += 1.0) {
-            across(sides, k * step, lines, problem);
+            across(sides, k * step, faces_, lines, problem);
         }
-        // What is too narrow for one has one all the same.
-        if (lines.empty()) across(sides, 0.5 * (least + most), lines, problem);
+        // A part of it that is too narrow for one has one all the same.
+        const std::size_t count = lines.size();
+        for (const FaceDomain* face : faces_) {
+            const bool hasOne = std::any_of(
+                lines.begin(), lines.begin() + static_cast<std::ptrdiff_t>(count), [&](auto& line) {
+                    const Vec2 middle = (line.first + line.second) * 0.5;
+                    return isIn({face}, plane_.place({middle.x, middle.y, 0.0}, 0.0));
+                });
+            if (!hasOne) acrossOnce(sides, *face, lines, problem);
+        }
         return lines;
+    }
+
+    /// Whether the plane goes through the body, and does not only touch it.
+    bool goesThrough() const {
+        if (flush_.empty()) return !faces_.empty();
+        const std::vector<Side> sides = sidesAll();
+        return std::any_of(sides.begin(), sides.end(),
+                           [&](const Side& side) { return isBeside(side.piece); });
     }
 
 private:
@@ -228,15 +244,19 @@ private:
                          std::max(edge.curveStart, edge.curveEnd), plane_, tolerance_.linear);
     }
 
-    std::vector<Side> sidesAll() const {
+    std::vector<Side> sidesOf(const std::vector<const FaceDomain*>& faces) const {
         std::vector<Side> sides;
-        for (const auto* faces : {&faces_, &flush_}) {
-            for (const FaceDomain* face : *faces) {
-                for (const FaceSide& side : face->sides) {
-                    for (FlatPiece& piece : flatOf(*side.edge)) sides.push_back(reaching(piece));
-                }
+        for (const FaceDomain* face : faces) {
+            for (const FaceSide& side : face->sides) {
+                for (FlatPiece& piece : flatOf(*side.edge)) sides.push_back(reaching(piece));
             }
         }
+        return sides;
+    }
+
+    std::vector<Side> sidesAll() const {
+        std::vector<Side> sides = sidesOf(faces_);
+        for (Side& side : sidesOf(flush_)) sides.push_back(std::move(side));
         return sides;
     }
 
@@ -249,8 +269,9 @@ private:
         return side;
     }
 
-    /// Adds what of the line @p high up across the hatching is in the cut.
+    /// Adds what of the line @p high up across the hatching is in the cut, in one of @p faces.
     void across(const std::vector<Side>& sides, double high,
+                const std::vector<const FaceDomain*>& faces,
                 std::vector<std::pair<Vec2, Vec2>>& lines, std::string& problem) const {
         const Vec3 origin = acrossIt() * high;
         // Where it meets the curves; between two such places it is in the cut all along, or not.
@@ -267,12 +288,43 @@ private:
             const double middle = 0.5 * (places[i] + places[i + 1]);
             const bool isShort = !(places[i + 1] - places[i] > 2.0 * tolerance_.linear);
             if (isShort) continue;
-            const bool in = holds(origin + along() * middle);
+            const Vec3 at = origin + along() * middle;
+            const bool in = holds(at) && isIn(faces, plane_.place(at, 0.0));
             if (in && !inside) from = places[i];
             if (!in && inside) add(lines, origin, from, places[i]);
             inside = in;
         }
         if (inside) add(lines, origin, from, places.back());
+    }
+
+    /// Adds a line across what of @p face is cut: in the middle of it, or, where that is between
+    /// two parts of it, in the middle of one of the curves round it.
+    void acrossOnce(const std::vector<Side>& sides, const FaceDomain& face,
+                    std::vector<std::pair<Vec2, Vec2>>& lines, std::string& problem) const {
+        std::vector<Side> round = sidesOf({&face});
+        for (Side& side : sidesOf(flush_)) {
+            if (isIn({&face}, plane_.place(middleOf(side.piece), 0.0))) {
+                round.push_back(std::move(side));
+            }
+        }
+        if (!flush_.empty()) {
+            round.erase(std::remove_if(round.begin(), round.end(),
+                                       [&](const Side& side) { return !isBeside(side.piece); }),
+                        round.end());
+        }
+        if (round.empty()) return;
+        double least = round.front().least, most = round.front().most;
+        for (const Side& side : round) {
+            least = std::min(least, side.least);
+            most = std::max(most, side.most);
+        }
+        std::vector<double> places{0.5 * (least + most)};
+        for (const Side& side : round) places.push_back(0.5 * (side.least + side.most));
+        const std::size_t before = lines.size();
+        for (const double place : places) {
+            across(sides, place, {&face}, lines, problem);
+            if (lines.size() > before) return;
+        }
     }
 
     void add(std::vector<std::pair<Vec2, Vec2>>& lines, const Vec3& origin, double from,
@@ -439,7 +491,7 @@ SectionDrawing drawnCut(const std::vector<const topo::Solid*>& bodies, const Vec
             section.edges.push_back(std::move(line));
         }
         auto across = cuts[b].hatch(spacing, section.problem);
-        section.cuts = section.cuts || !across.empty();
+        section.cuts = section.cuts || cuts[b].goesThrough();
         section.hatch.insert(section.hatch.end(), across.begin(), across.end());
     }
     return section;

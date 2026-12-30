@@ -60,13 +60,26 @@ private:
         return nearestOn(*b_.curve, b_.lo, b_.hi, a_.curve->evaluate(s));
     }
 
-    /// Whether all of @p from to @p to is close, by places along it.
-    bool isClose(double from, double to) const {
+    /// What all of a stretch is.
+    enum class Is { Close, Apart, Either };
+
+    /// What all of @p from to @p to is, by places along it. Curves that run side by side at a
+    /// little more than near_ are told apart, or are close, as they are: halving them until no
+    /// more than a point is left would take for ever.
+    Is whatIs(double from, double to) const {
         constexpr int kPlaces = 4;
+        double least = 0.0;
+        double most = 0.0;
         for (int k = 0; k <= kPlaces; ++k) {
-            if (nearest(from + (to - from) * k / kPlaces).distance > near_) return false;
+            const double apart = nearest(from + (to - from) * k / kPlaces).distance;
+            least = k == 0 ? apart : std::min(least, apart);
+            most = std::max(most, apart);
         }
-        return true;
+        if (most <= 2.0 * near_) return Is::Close;
+        // One that came near between two of the places would be nine times as far off at the next
+        // as at these.
+        if (least > 1.1 * near_ && most <= 1.5 * least) return Is::Apart;
+        return Is::Either;
     }
 
     void halve(double from, double to, int times) {
@@ -76,7 +89,11 @@ private:
         // No place on it is farther from the middle than its box is long.
         if (nearest(middle).distance > near_ + reach) return;
         const bool isPoint = !(reach > near_) || !(middle > from && middle < to);
-        if (isPoint || times == kMostHalvings || (times >= kLeastHalvings && isClose(from, to))) {
+        const Is is = isPoint || times == kMostHalvings ? Is::Close
+                      : times >= kLeastHalvings         ? whatIs(from, to)
+                                                        : Is::Either;
+        if (is == Is::Apart) return;
+        if (is == Is::Close) {
             if (!found_.empty() && found_.back().to == from) {
                 found_.back().to = to;
             } else {

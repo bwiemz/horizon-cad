@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "BenchTimes.h"
+#include "ExactDrilledShaft.h"
 #include "ExactShapes.h"
 #include "ExactViewCases.h"
 #include "horizon/math/Vec3.h"
@@ -43,6 +44,22 @@ TEST(ExactDrawingBench, DISABLED_ThePlatesThreeViews) {
         },
         31);
     expectWithin("three views, " + std::to_string(lines) + " lines", took, 75);
+}
+
+TEST(ExactDrawingBench, DISABLED_AShaftWithSixteenHolesFromItsEnd) {
+    // The rims of all the holes lie on one circle in the view, each over all the others.
+    std::vector<double> places;
+    for (int k = 0; k < 16; ++k) places.push_back(6.0 + 12.0 * k);
+    const auto part = hz::view_cases::drilledShaft(192.0, 10.0, 3.0, places);
+    ASSERT_NE(part, nullptr);
+    const double took = milliseconds(
+        [&] {
+            const auto seen =
+                drawn({part.get()}, DrawingProjection::standardView(StandardView::Right));
+            ASSERT_EQ(seen.problem, "");
+        },
+        3);
+    expectWithin("from its end", took, 2500);
 }
 
 TEST(ExactDrawingBench, DISABLED_ASectionOfThePlate) {

@@ -13,6 +13,7 @@
 
 #include "../TimeLimits.h"
 #include "ExactBooleanCases.h"
+#include "ExactDrilledShaft.h"
 #include "ExactShapes.h"
 #include "ExactSweptParts.h"
 #include "exactboolean/Operand.h"
@@ -246,6 +247,58 @@ TEST(ExactDrawing, AStepInThePlaneIsNotCut) {
     EXPECT_NEAR(areaOf(under, 0.5), 100.0, 4.0);
     EXPECT_EQ(roundCut(under).size(), 4u);
     EXPECT_EQ(under.edges.size(), 4u);  // the block's far end lies right behind them
+}
+
+TEST(ExactDrawing, APartTooNarrowForALineHasOne) {
+    // The two legs of a channel, 1 wide and 3 apart: lines 3 apart pass between them.
+    const SolidPtr whole = named(block({0, 0, 0}, {5, 1, 4}));
+    const SolidPtr slot = hz::boolean_cases::renamed(block({1, -1, 1}, {4, 2, 5}), "slot");
+    const SolidPtr channel = combined(whole, slot, BooleanType::Subtract);
+    const SectionDrawing legs = drawnCut({channel.get()}, {2.5, 0.5, 2}, {0, 0, 1}, 3.0);
+    EXPECT_EQ(legs.problem, "");
+    EXPECT_TRUE(legs.cuts);
+    ASSERT_EQ(legs.hatch.size(), 2u);
+    for (const auto& [a, b] : legs.hatch) {
+        EXPECT_NEAR((b - a).length(), std::sqrt(2.0), 1e-9) << "from corner to corner of one leg";
+    }
+    EXPECT_GT(std::abs(legs.hatch[0].first.x - legs.hatch[1].first.x), 3.0) << "one in each";
+
+    // A post on a slab, the plane on top of the slab: what is cut is a small part of a face.
+    const SolidPtr slab = named(block({0, 0, 0}, {40, 40, 10}));
+    const SolidPtr post = hz::boolean_cases::renamed(block({30, 4, 5}, {31, 5, 25}), "post");
+    const SolidPtr part = combined(slab, post, BooleanType::Union);
+    const SectionDrawing foot = drawnCut({part.get()}, {0, 0, 10}, {0, 0, 1}, 200.0);
+    EXPECT_EQ(foot.problem, "");
+    EXPECT_TRUE(foot.cuts);
+    ASSERT_EQ(foot.hatch.size(), 1u);
+    EXPECT_NEAR((foot.hatch[0].second - foot.hatch[0].first).length(), std::sqrt(2.0), 1e-9);
+}
+
+TEST(ExactDrawing, AShaftIsCutThroughARoundedHoleAcrossIt) {
+    // The outline of the rounding runs along the rounding's own rim for a while.
+    const double radius = 15.0, bore = 8.0, round = 2.0;
+    const SolidPtr part = hz::view_cases::drilledShaft(40.0, radius, bore, {20.0}, round);
+    ASSERT_NE(part, nullptr);
+    // Two parts of a disc, beside the hole, each with two corners rounded: a corner is what the
+    // hole's wall and the disc's rim make with the lines to the middle of the rounding, more by
+    // what of the disc is past a straight line and less by what the rounding leaves.
+    const double wide = std::acos(bore / radius);
+    const double sides = 2.0 * (radius * radius * wide - bore * radius * std::sin(wide));
+    const Vec2 middle(bore + round,
+                      std::sqrt(std::pow(radius - round, 2) - std::pow(bore + round, 2)));
+    const std::array<Vec2, 4> corner = {Vec2(bore, radius * std::sin(wide)), Vec2(bore, middle.y),
+                                        middle, middle * (radius / (radius - round))};
+    double cutOff = 0.0;
+    for (std::size_t k = 0; k < 4; ++k) cutOff += 0.5 * corner[k].cross(corner[(k + 1) % 4]);
+    const double toRim = std::atan2(middle.y, middle.x);
+    cutOff += 0.5 * radius * radius * ((wide - toRim) - std::sin(wide - toRim));
+    cutOff -= 0.5 * round * round * (kPi - toRim);
+    for (const double way : {1.0, -1.0}) {
+        const SectionDrawing section = drawnCut({part.get()}, {20, 0, 0}, {way, 0, 0}, 0.25);
+        EXPECT_EQ(section.problem, "");
+        EXPECT_TRUE(section.cuts);
+        EXPECT_NEAR(areaOf(section, 0.25), sides - 4.0 * cutOff, 0.1);
+    }
 }
 
 TEST(ExactDrawing, APlaneBesideTheBodyCutsNothing) {

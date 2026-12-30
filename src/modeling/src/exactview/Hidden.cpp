@@ -30,12 +30,18 @@ namespace {
 /// How far beside a curve the lines of sight go, in tolerances: far enough for its own edge not to
 /// be in their way, and nearer than anything one could draw.
 constexpr std::array<double, 3> kBeside = {10.0, 30.0, 4.0};
-/// Where along a stretch: off its middle, where a part that is the same on both sides has things
-/// in line.
-constexpr std::array<double, 5> kAlong = {0.4871, 0.3319, 0.7013, 0.1207, 0.8923};
+/// Where along a stretch: well off its middle, where a part that is the same on both sides has
+/// things in line.
+constexpr std::array<double, 5> kAlong = {0.3319, 0.7013, 0.4871, 0.1207, 0.8923};
+/// So many of them are asked, of those that tell.
+constexpr std::size_t kAsked = 2;
+/// And so many more where those differ.
+constexpr int kMore = 16;
 /// Curves that stay within so many tolerances of one another are one line where it cannot be told
 /// otherwise: a fitted curve stands off by up to one.
 constexpr double kClose = 4.0;
+/// Where a curve is asked whether it runs along another from its end on: there, and a little on.
+constexpr std::array<double, 2> kFromEnd = {0.0, 0.01};
 /// Ends of stretches no farther apart in the view than this are one, in tolerances.
 constexpr double kOneEnd = 2.0;
 
@@ -227,21 +233,32 @@ private:
         return front.isBorder() && strand.mayBeSeen() && front.box.max().z >= strand.box.min().z;
     }
 
+    /// How far off the height of @p strand at @p s may be: it is as far off in the view as the
+    /// tolerance lets a place be, and where it goes up steeply, as beside a cusp, that is more.
+    double heightRoom(const Strand& strand, double s) const {
+        const Vec3 way = strand.piece().space->derivatives(strand.piece().timeAt(s)).d1;
+        const double wide = plane_.flatWay(way).length();
+        const double up = std::abs(way.dot(plane_.toViewer));
+        return 4.0 * linear_ * (1.0 + (wide > 0.0 ? up / wide : up > 0.0 ? 1e300 : 0.0));
+    }
+
     void meetTwo(std::size_t i, std::size_t k) {
         Strand& a = strands_[i];
         Strand& b = strands_[k];
         const bool cuts = mayHide(a, b) || mayHide(b, a);
         if (!cuts && !mayRunTogether(a, b)) return;
         const Meeting met = meet(a.piece(), b.piece());
-        const double close = 4.0 * linear_;
+        const auto room = [&](double s, double t) { return heightRoom(a, s) + heightRoom(b, t); };
         for (const Meeting::Place& p : met.places) {
             const double over = heightAt(a, p.a) - heightAt(b, p.b);
+            const double close = room(p.a, p.b);
             if (mayHide(a, b) && over > -close) b.at.push_back(p.b);
             if (mayHide(b, a) && over < close) a.at.push_back(p.a);
         }
         for (const Meeting::Shared& s : met.shared) {
             const double one = heightAt(a, s.a.from) - heightAt(b, s.b.from);
             const double two = heightAt(a, s.a.to) - heightAt(b, s.b.to);
+            const double close = std::max(room(s.a.from, s.b.from), room(s.a.to, s.b.to));
             if (mayHide(a, b) && std::max(one, two) > -close) {
                 b.at.insert(b.at.end(), {s.b.from, s.b.to});
             }
@@ -288,9 +305,37 @@ private:
             return met;
         }
 
+        // Two of one picture, as are the two rims of a hole seen along what it goes through, are
+        // looked at first: that they are takes long to find out the other way.
+        const auto isFitted = [](const FlatPiece& piece) {
+            return piece.curve->kind() == geo::CurveKind::Nurbs;
+        };
+        if (isFitted(a) || isFitted(b)) {
+            if (const auto on = allAlong(a, b)) {
+                met.shared.push_back({{a.lo, a.hi}, *on});
+                return met;
+            }
+            if (const auto on = allAlong(b, a)) {
+                Meeting::Shared s{*on, {b.lo, b.hi}};
+                if (s.a.from > s.a.to) {
+                    std::swap(s.a.from, s.a.to);
+                    std::swap(s.b.from, s.b.to);
+                }
+                met.shared.push_back(s);
+                return met;
+            }
+            if (startTogether(a, b)) {
+                const auto close = closeStretches(a, b, 0.5 * kClose * linear_);
+                if (std::all_of(close.begin(), close.end(),
+                                [](const CloseStretch& one) { return one.together; })) {
+                    return meetingOf(close);
+                }
+            }
+        }
+
         const auto found =
             geo::intersect::intersect(*a.curve, {a.lo, a.hi}, *b.curve, {b.lo, b.hi}, tolerance_);
-        if (!found.problem.empty()) return meetClosely(a, b);
+        if (!found.problem.empty()) return meetingOf(closeStretches(a, b, kClose * linear_));
         for (const auto& p : found.points) met.places.push_back({p.tA, p.tB});
         for (const auto& o : found.overlaps) {
             Meeting::Shared s{{o.onA.min, o.onA.max}, {o.onB.min, o.onB.max}};
@@ -300,12 +345,46 @@ private:
         return met;
     }
 
-    /// meet(), where geo::intersect cannot tell whether the two cross or run together: as in a view
-    /// along a round face's axis, whose own edges all run along its rim, but fitted. A place too
-    /// many does no harm here, so all are taken where the two come close.
-    Meeting meetClosely(const FlatPiece& a, const FlatPiece& b) const {
+    /// Where on @p to all of @p one runs: from the place of its start to that of its end. None
+    /// where it does not, or passes the start of one that closes on itself.
+    std::optional<Range> allAlong(const FlatPiece& one, const FlatPiece& to) const {
+        // Where most do not, first.
+        constexpr int kPlaces = 32;
+        std::array<double, kPlaces + 1> at{};
+        const auto isOn = [&](int k) {
+            const Vec3 point = one.curve->evaluate(one.lo + (one.hi - one.lo) * k / kPlaces);
+            const Nearest near = nearestOn(*to.curve, to.lo, to.hi, point);
+            at[static_cast<std::size_t>(k)] = near.t;
+            return near.distance <= 0.5 * kClose * linear_;
+        };
+        if (!isOn(kPlaces / 2) || !isOn(0)) return std::nullopt;
+        for (int k = 1; k <= kPlaces; ++k) {
+            if (k != kPlaces / 2 && !isOn(k)) return std::nullopt;
+        }
+        const bool goesOn = std::is_sorted(at.begin(), at.end());
+        if (!goesOn && !std::is_sorted(at.rbegin(), at.rend())) return std::nullopt;
+        return Range{at.front(), at.back()};
+    }
+
+    /// Whether an end of @p a or of @p b is on the other, and so is what comes next to it: as it is
+    /// where the two run together, and not where one goes on from the other.
+    bool startTogether(const FlatPiece& a, const FlatPiece& b) const {
+        const auto isSo = [&](const FlatPiece& one, double end, double next, const FlatPiece& to) {
+            return std::all_of(kFromEnd.begin(), kFromEnd.end(), [&](double part) {
+                const Vec3 at = one.curve->evaluate(end + part * (next - end));
+                return nearestOn(*to.curve, to.lo, to.hi, at).distance <= 0.5 * kClose * linear_;
+            });
+        };
+        return isSo(a, a.lo, a.hi, b) || isSo(a, a.hi, a.lo, b) || isSo(b, b.lo, b.hi, a) ||
+               isSo(b, b.hi, b.lo, a);
+    }
+
+    /// The meeting of two curves that come close at @p stretches. Where geo::intersect cannot tell
+    /// whether they cross or run together, as in a view along a round face's axis, whose own edges
+    /// all run along its rim, but fitted, a place too many does no harm: all are taken.
+    static Meeting meetingOf(const std::vector<CloseStretch>& stretches) {
         Meeting met;
-        for (const CloseStretch& one : closeStretches(a, b, kClose * linear_)) {
+        for (const CloseStretch& one : stretches) {
             if (one.together) {
                 met.shared.push_back({{one.from, one.to}, {one.otherFrom, one.otherTo}});
             } else {
@@ -364,43 +443,127 @@ private:
         strand.at.push_back(piece.hi);
         for (const double to : strand.at) {
             if (!isLong(piece, from, to)) continue;
-            strand.seen.push_back({from, to, isSeen(strand, from, to)});
+            judge(strand, from, to);
             from = to;
         }
-        if (strand.seen.empty()) {
-            strand.seen.push_back({piece.lo, piece.hi, isSeen(strand, piece.lo, piece.hi)});
-        }
+        if (strand.seen.empty()) judge(strand, piece.lo, piece.hi);
         strand.seen.back().to = piece.hi;
     }
 
     enum class Verdict { Seen, Hidden, Unclear };
 
-    bool isSeen(const Strand& strand, double from, double to) {
+    /// Notes whether @p strand is seen from @p from to @p to, between which nothing that is in
+    /// front of it begins or ends. What comes within a few tolerances of that, at a corner or where
+    /// it all but touches the strand, makes one place tell another thing than the rest: several are
+    /// asked, and where two differ the strand is divided between them.
+    void judge(Strand& strand, double from, double to) {
+        struct Told {
+            double at = 0.0;
+            bool seen = false;
+        };
+        if (nothingIsOver(strand, from, to)) {
+            strand.seen.push_back({from, to, true});
+            return;
+        }
+        std::vector<Told> told;
+        std::vector<double> untold;
+        for (const double part : kAlong) {
+            const double s = from + part * (to - from);
+            const Verdict verdict = besideOf(strand, s);
+            if (verdict == Verdict::Unclear) {
+                untold.push_back(s);
+            } else {
+                told.push_back({s, verdict == Verdict::Seen});
+            }
+            if (told.size() == kAsked) break;
+        }
+        if (told.empty()) ++out_.unclear;
+        for (const double s : untold) {
+            if (told.size() >= kAsked) break;
+            told.push_back({s, isClear(strand, s)});
+        }
+        const auto seenAt = [&](double s) {
+            const Verdict verdict = besideOf(strand, s);
+            return verdict == Verdict::Unclear ? isClear(strand, s) : verdict == Verdict::Seen;
+        };
+        if (std::any_of(told.begin(), told.end(),
+                        [&](const Told& one) { return one.seen != told.front().seen; })) {
+            for (int k = 0; k < kMore; ++k) {
+                const double s = from + (k + 0.5) / kMore * (to - from);
+                told.push_back({s, seenAt(s)});
+            }
+        }
+        std::sort(told.begin(), told.end(),
+                  [](const Told& a, const Told& b) { return a.at < b.at; });
+        for (std::size_t k = 0; k + 1 < told.size(); ++k) {
+            if (told[k].seen == told[k + 1].seen) continue;
+            double lo = told[k].at;
+            double hi = told[k + 1].at;
+            while (isLong(strand.piece(), lo, hi)) {
+                const double middle = 0.5 * (lo + hi);
+                if (!(middle > lo && middle < hi)) break;
+                (seenAt(middle) == told[k].seen ? lo : hi) = middle;
+            }
+            strand.seen.push_back({from, hi, told[k].seen});
+            from = hi;
+        }
+        strand.seen.push_back({from, to, told.back().seen});
+    }
+
+    /// Whether no face reaches over @p strand between @p from and @p to but flat ones that it is an
+    /// edge of: those are not in front of it.
+    bool nothingIsOver(const Strand& strand, double from, double to) const {
+        const ViewCurve& curve = *strand.curve;
+        const FlatPiece& piece = strand.piece();
+        const BoundingBox flat = curveBounds(*piece.curve, from, to);
+        const double t0 = piece.timeAt(from);
+        const double t1 = piece.timeAt(to);
+        const BoundingBox high =
+            turned(curveBounds(*piece.space, std::min(t0, t1), std::max(t0, t1)), plane_);
+        const std::vector<FaceAt> over =
+            faces_.query(BoundingBox(Vec3(flat.min().x, flat.min().y, high.min().z),
+                                     Vec3(flat.max().x, flat.max().y, top_ + linear_)));
+        return std::all_of(over.begin(), over.end(), [&](const FaceAt& f) {
+            return f.body == strand.body && (curve.left == f.face || curve.right == f.face) &&
+                   bodies_[f.body].faces[f.face].face->exactSurface->kind() ==
+                       geo::SurfaceKind::Plane;
+        });
+    }
+
+    /// Whether @p strand is seen at @p s, by what is near beside it there.
+    Verdict besideOf(const Strand& strand, double s) {
+        for (const double beside : kBeside) {
+            const Verdict verdict = besideOf(strand, s, beside);
+            if (verdict != Verdict::Unclear) return verdict;
+        }
+        return Verdict::Unclear;
+    }
+
+    /// Whether @p strand is seen at @p s, by what is @p beside tolerances from there: it is where a
+    /// face of its own is. One that is all but edge on is met far down it, and what hides it there
+    /// need not hide the strand.
+    Verdict besideOf(const Strand& strand, double s, double beside) {
         const ViewCurve& curve = *strand.curve;
         // An edge may stand off its face by its own tolerance.
         const double own =
             curve.edge != nullptr ? tolerance_.effective(curve.edge->tolerance) : linear_;
-        for (const double beside : kBeside) {
-            for (const double part : kAlong) {
-                const double s = from + part * (to - from);
-                const Vec3 at = strand.piece().curve->evaluate(s);
-                const Vec3 way = strand.piece().curve->derivatives(s).d1;
-                const double fast = way.length();
-                if (!(fast > 0.0)) continue;
-                const Vec3 left(-way.y / fast, way.x / fast, 0.0);
-                const double high = heightAt(strand, s);
-                for (const bool onLeft : {true, false}) {
-                    const std::optional<std::size_t>& face = onLeft ? curve.left : curve.right;
-                    if (!face) continue;
-                    const Verdict verdict = sight(
-                        {strand.body, *face}, at + left * (onLeft ? beside * own : -beside * own),
-                        high, beside * own);
-                    if (verdict != Verdict::Unclear) return verdict == Verdict::Seen;
-                }
-            }
+        const Vec3 at = strand.piece().curve->evaluate(s);
+        const Vec3 way = strand.piece().curve->derivatives(s).d1;
+        const double fast = way.length();
+        if (!(fast > 0.0)) return Verdict::Unclear;
+        const Vec3 left(-way.y / fast, way.x / fast, 0.0);
+        const double high = heightAt(strand, s);
+        Verdict all = Verdict::Unclear;
+        for (const bool onLeft : {true, false}) {
+            const std::optional<std::size_t>& face = onLeft ? curve.left : curve.right;
+            if (!face) continue;
+            const Verdict verdict =
+                sight({strand.body, *face}, at + left * (onLeft ? beside * own : -beside * own),
+                      high, beside * own);
+            if (verdict == Verdict::Seen) return verdict;
+            if (verdict == Verdict::Hidden) all = verdict;
         }
-        ++out_.unclear;
-        return isClear(strand, 0.5 * (from + to));
+        return all;
     }
 
     /// The line of sight at @p at in the view, down from above everything.
@@ -439,15 +602,21 @@ private:
             found = {height, lean};
         }
         if (!found) return Verdict::Unclear;
-        const auto& [height, lean] = *found;
-        // What is in front of it by no more than the tolerance is in one place with it. On a face
-        // that is seen at a slant that is farther up.
-        const double above = height + 2.0 * linear_ / lean;
+        const double height = found->first;
+        const double leaning = found->second;
+        // What is in front of it by no more than the tolerance is in one place with it. Of two
+        // faces that are both seen at a slant, one of which lies on the other, that is farther up.
+        const double above = height + 2.0 * linear_;
         bool unclear = false;
         const auto hides = [&](const FaceDomain& other, const auto& met) {
             if (!met.overlaps.empty() || !met.problem.empty()) unclear = true;
             for (const auto& p : met.points) {
                 if (!(top_ - p.t > above)) continue;
+                const double slant = std::max(
+                    leaning,
+                    std::abs(
+                        other.face->exactSurface->normal(p.uv.x, p.uv.y).dot(plane_.toViewer)));
+                if (!((top_ - p.t - height) * slant > 2.0 * linear_)) continue;
                 const Where where = pointInFace(other, p.uv, linear_);
                 if (where == Where::Inside && p.contact == geo::intersect::Contact::Crossing) {
                     return true;
@@ -458,30 +627,64 @@ private:
         };
         if (hides(face, mine)) return Verdict::Hidden;
         const BoundingBox column(Vec3(at.x, at.y, above), Vec3(at.x, at.y, top_ + linear_));
-        for (const FaceAt& f : faces_.query(column)) {
+        std::vector<FaceAt> over = faces_.query(column);
+        // What hid the last place first: most often it hides the next one too.
+        const auto last = std::find_if(over.begin(), over.end(), [&](const FaceAt& f) {
+            return f.body == hider_.body && f.face == hider_.face;
+        });
+        if (last != over.end()) std::iter_swap(over.begin(), last);
+        for (const FaceAt& f : over) {
             if (f.body == own.body && f.face == own.face) continue;
-            if (hides(bodies_[f.body].faces[f.face], meetFace(f))) return Verdict::Hidden;
+            if (hides(bodies_[f.body].faces[f.face], meetFace(f))) {
+                hider_ = f;
+                return Verdict::Hidden;
+            }
         }
         return unclear ? Verdict::Unclear : Verdict::Seen;
     }
 
-    /// Whether nothing is in front of @p strand at @p s itself: what is left to ask where no line
-    /// beside it tells.
-    bool isClear(const Strand& strand, double s) {
+    /// Whether anything is far in front of the height @p high at @p at in the view; unclear where
+    /// all that is there is met on one of its edges.
+    Verdict farInFront(const Vec3& at, double high) {
         ++out_.looks;
-        const Vec3 at = strand.piece().curve->evaluate(s);
-        const double above = heightAt(strand, s) + 100.0 * linear_;
+        const double above = high + 100.0 * linear_;
         const geo::LineCurve line = sightAt(at);
         const BoundingBox column(Vec3(at.x, at.y, above), Vec3(at.x, at.y, top_ + linear_));
-        const std::vector<FaceAt> over = faces_.query(column);
-        return std::none_of(over.begin(), over.end(), [&](const FaceAt& f) {
+        Verdict verdict = Verdict::Seen;
+        for (const FaceAt& f : faces_.query(column)) {
             const FaceDomain& face = bodies_[f.body].faces[f.face];
             const auto met = geo::intersect::intersect(
                 line, {0.0, top_ - bottom_}, face.face->exactSurface, face.box, tolerance_);
-            return std::any_of(met.points.begin(), met.points.end(), [&](const auto& p) {
-                return top_ - p.t > above && pointInFace(face, p.uv, linear_) == Where::Inside;
-            });
-        });
+            for (const auto& p : met.points) {
+                if (!(top_ - p.t > above)) continue;
+                const Where where = pointInFace(face, p.uv, linear_);
+                if (where == Where::Inside) return Verdict::Hidden;
+                if (where == Where::On) verdict = Verdict::Unclear;
+            }
+        }
+        return verdict;
+    }
+
+    /// Whether nothing is in front of @p strand itself at @p s: what is left to ask where no line
+    /// beside it tells.
+    bool isClear(const Strand& strand, double s) {
+        const Vec3 at = strand.piece().curve->evaluate(s);
+        const double high = heightAt(strand, s);
+        const Verdict here = farInFront(at, high);
+        if (here != Verdict::Unclear) return here == Verdict::Seen;
+        // Right under an edge or a seam of what is in front: that goes on to both sides of it, or
+        // ends there.
+        const Vec3 way = strand.piece().curve->derivatives(s).d1;
+        const double fast = way.length();
+        if (!(fast > 0.0)) return true;
+        const Vec3 left(-way.y / fast, way.x / fast, 0.0);
+        for (const double beside : kBeside) {
+            const Verdict one = farInFront(at + left * (beside * linear_), high);
+            const Verdict other = farInFront(at - left * (beside * linear_), high);
+            if (one == Verdict::Seen || other == Verdict::Seen) return true;
+            if (one == Verdict::Hidden && other == Verdict::Hidden) return false;
+        }
+        return true;
     }
 
     // --- Lines that lie over one another --------------------------------------------------------
@@ -671,6 +874,7 @@ private:
     std::vector<Strand> strands_;
     math::RTree<FaceAt> faces_;
     double top_ = 0.0, bottom_ = 0.0;  ///< the heights of the faces
+    FaceAt hider_;                     ///< what hid the last place that was hidden
     std::vector<std::tuple<std::size_t, std::size_t, Meeting::Shared>> shared_;
     ViewLines out_;
 };
