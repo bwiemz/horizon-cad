@@ -4,11 +4,17 @@
 
 #include <gtest/gtest.h>
 
+#include <QAbstractButton>
 #include <QAction>
 #include <QCoreApplication>
+#include <QDialog>
+#include <QDoubleSpinBox>
 #include <QElapsedTimer>
+#include <QListWidget>
 #include <QStatusBar>
+#include <QTableWidget>
 #include <QTreeWidget>
+#include <algorithm>
 #include <cmath>
 #include <memory>
 #include <sstream>
@@ -21,6 +27,7 @@
 #include "horizon/modeling/MassProperties.h"
 #include "horizon/topology/Queries.h"
 #include "horizon/topology/Solid.h"
+#include "horizon/ui/FeatureForm.h"
 #include "horizon/ui/FeatureTreePanel.h"
 #include "horizon/ui/MainWindow.h"
 
@@ -214,6 +221,188 @@ TEST(SolidCommandsTest, FilletAndChamferTheChosenEdges) {
     ASSERT_EQ(doc.featureTree().featureCount(), 3u)
         << w.statusBar()->currentMessage().toStdString();
     EXPECT_NEAR(partVolume(doc), filleted - 0.5 * 10.0, 1e-6);
+}
+
+namespace {
+
+/// What a corner of an edge @p length long loses to a radius that goes evenly from @p a to @p b.
+double lostTo(double a, double b, double length) {
+    return (1.0 - std::acos(-1.0) / 4.0) * length * (a * a + a * b + b * b) / 3.0;
+}
+
+QDoubleSpinBox& spinNamed(QDialog& form, const char* name) {
+    auto* spin = form.findChild<QDoubleSpinBox*>(QString::fromLatin1(name));
+    static QDoubleSpinBox* none = new QDoubleSpinBox;  // and no crash, where one is missing
+    EXPECT_NE(spin, nullptr) << name;
+    return spin != nullptr ? *spin : *none;
+}
+
+void click(QDialog& form, const char* name) {
+    auto* button = form.findChild<QAbstractButton*>(QString::fromLatin1(name));
+    ASSERT_NE(button, nullptr) << name;
+    button->click();
+}
+
+QString whereOf(QDialog& form, const QWidget& field) {
+    auto* table = form.findChild<QTableWidget*>(QStringLiteral("radii"));
+    for (int row = 0; row < table->rowCount(); ++row) {
+        if (table->cellWidget(row, 2) == &field) return table->item(row, 0)->text();
+    }
+    return {};
+}
+
+}  // namespace
+
+TEST(SolidCommandsTest, AFilletsRadiusMayChangeAlongItsEdges) {
+    PartWindow w;
+    hz::doc::Document& doc = *w.activeDocument();
+    box(w);
+    const QStringList both = {
+        QStringLiteral("(0, 0, 0) – (0, 0, 10)"), QStringLiteral("(0, 0, 10) – (0, 0, 0)"),
+        QStringLiteral("(10, 10, 0) – (10, 10, 10)"), QStringLiteral("(10, 10, 10) – (10, 10, 0)")};
+    bool firstStartsLow = false;
+    FormFiller filler(
+        QStringLiteral("Fillet"),
+        FormAnswers()
+            .number(QStringLiteral("size"), 2.0)
+            .check(QStringLiteral("edges"), both)
+            .then([&](QDialog& form) {
+                auto* table = form.findChild<QTableWidget*>(QStringLiteral("radii"));
+                ASSERT_NE(table, nullptr);
+                EXPECT_FALSE(table->isVisible());
+                EXPECT_EQ(table->rowCount(), 0);
+                click(form, "changes");
+                EXPECT_TRUE(table->isVisible());
+                EXPECT_EQ(table->rowCount(), 6) << "for each edge its name, its start and its end";
+                // Each has the fillet's own radius until it is given another.
+                EXPECT_DOUBLE_EQ(spinNamed(form, "radius1Start").value(), 2.0);
+                spinNamed(form, "radius1Stop").setValue(3.0);
+                spinNamed(form, "size").setValue(1.0);
+                EXPECT_DOUBLE_EQ(spinNamed(form, "radius1Start").value(), 1.0);
+                EXPECT_DOUBLE_EQ(spinNamed(form, "radius1Stop").value(), 3.0);
+                EXPECT_DOUBLE_EQ(spinNamed(form, "radius2Stop").value(), 1.0);
+                // Each says where it is.
+                const QString start = whereOf(form, spinNamed(form, "radius1Start"));
+                const QString stop = whereOf(form, spinNamed(form, "radius1Stop"));
+                firstStartsLow = start.contains(QStringLiteral(", 0)"));
+                EXPECT_TRUE((firstStartsLow ? stop : start).contains(QStringLiteral(", 10)")));
+
+                // One on the way starts as what is there, and may be taken away again.
+                click(form, "radius1Add");
+                EXPECT_DOUBLE_EQ(spinNamed(form, "radius1Step1Place").value(), 0.5);
+                EXPECT_DOUBLE_EQ(spinNamed(form, "radius1Step1").value(), 2.0);
+                click(form, "radius1Add");
+                EXPECT_DOUBLE_EQ(spinNamed(form, "radius1Step2Place").value(), 0.25);
+                EXPECT_DOUBLE_EQ(spinNamed(form, "radius1Step2").value(), 1.5);
+                click(form, "radius1Step1Remove");
+                EXPECT_DOUBLE_EQ(spinNamed(form, "radius1Step1Place").value(), 0.25);
+                spinNamed(form, "radius1Step1Place").setValue(0.4);
+                spinNamed(form, "radius1Step1").setValue(1.0);
+                EXPECT_EQ(form.findChild<QWidget*>(QStringLiteral("radius1Step2")), nullptr);
+
+                // What is given for an edge is kept while it is not chosen.
+                auto* list = form.findChild<QListWidget*>(QStringLiteral("edges"));
+                const auto rows = hz::ui::FeatureForm::checkedRows(list);
+                ASSERT_EQ(rows.size(), 2u);
+                list->item(rows[0])->setCheckState(Qt::Unchecked);
+                EXPECT_EQ(table->rowCount(), 3);
+                EXPECT_DOUBLE_EQ(spinNamed(form, "radius1Stop").value(), 1.0);
+                list->item(rows[0])->setCheckState(Qt::Checked);
+                EXPECT_DOUBLE_EQ(spinNamed(form, "radius1Stop").value(), 3.0);
+                EXPECT_DOUBLE_EQ(spinNamed(form, "radius1Step1Place").value(), 0.4);
+            }));
+    action(w, "action_fillet-3d")->trigger();
+    ASSERT_TRUE(filler.seen());
+    settle(w);
+    ASSERT_EQ(doc.featureTree().featureCount(), 2u)
+        << w.statusBar()->currentMessage().toStdString();
+    EXPECT_NEAR(partVolume(doc), 1000.0 - lostTo(1, 1, 10) - lostTo(1, 1, 4) - lostTo(1, 3, 6),
+                1e-3);
+    // The one whose radius is the same all along is as any other.
+    const auto& fillet = dynamic_cast<const hz::doc::FilletFeature&>(*doc.featureTree().feature(1));
+    EXPECT_EQ(fillet.edgeIds().size(), 2u);
+    ASSERT_EQ(fillet.changing().size(), 1u);
+    // The larger radius is at the end that the form said it is at.
+    double widest = 0.0;
+    for (const auto& vertex : doc.solid()->vertices()) {
+        const bool isLow = vertex.point.z < 1e-9;
+        const bool isHigh = vertex.point.z > 10 - 1e-9;
+        if (!(firstStartsLow ? isHigh : isLow)) continue;
+        const double fromCorner = std::min(std::hypot(vertex.point.x, vertex.point.y),
+                                           std::hypot(vertex.point.x - 10, vertex.point.y - 10));
+        if (fromCorner < 5) widest = std::max(widest, fromCorner);
+    }
+    EXPECT_NEAR(widest, 3.0, 1e-9);
+
+    // Its radii are edited as the size of any feature is.
+    const double before = partVolume(doc);
+    FormFiller edit(QStringLiteral("Edit Fillet"),
+                    FormAnswers().number(QStringLiteral("radius1Stop"), 2.0));
+    auto* panel = w.findChild<hz::ui::FeatureTreePanel*>();
+    auto* tree = panel->findChild<QTreeWidget*>();
+    tree->setCurrentItem(tree->topLevelItem(1));
+    panel->findChild<QAction*>(QStringLiteral("editFeature"))->trigger();
+    ASSERT_TRUE(edit.seen());
+    settle(w);
+    EXPECT_DOUBLE_EQ(edit.shown(QStringLiteral("radius1Step1Place")), 0.4);
+    EXPECT_NEAR(partVolume(doc) - before, lostTo(1, 3, 6) - lostTo(1, 2, 6), 1e-3);
+}
+
+// What a new place on the way is given is what its fields show, to their last decimal.
+TEST(SolidCommandsTest, ARadiusOnTheWayIsWhereTheFormSaysItIs) {
+    PartWindow w;
+    hz::doc::Document& doc = *w.activeDocument();
+    box(w);
+    double place = 0.0;
+    double radius = 0.0;
+    FormFiller filler(
+        QStringLiteral("Fillet"),
+        FormAnswers()
+            .check(QStringLiteral("edges"), {QStringLiteral("(0, 0, 0) – (0, 0, 10)"),
+                                             QStringLiteral("(0, 0, 10) – (0, 0, 0)")})
+            .then([&](QDialog& form) {
+                click(form, "changes");
+                spinNamed(form, "radius1Stop").setValue(2.0);
+                click(form, "radius1Add");
+                spinNamed(form, "radius1Step1Place").setValue(0.333);
+                click(form, "radius1Add");  // half-way to the end, 0.6665, to three decimals
+                place = spinNamed(form, "radius1Step2Place").value();
+                radius = spinNamed(form, "radius1Step2").value();
+            }));
+    action(w, "action_fillet-3d")->trigger();
+    ASSERT_TRUE(filler.seen());
+    settle(w);
+    ASSERT_EQ(doc.featureTree().featureCount(), 2u)
+        << w.statusBar()->currentMessage().toStdString();
+    const auto kept = doc.featureTree().feature(1)->parameters();
+    EXPECT_DOUBLE_EQ(kept.at("radius1Step2Place"), place);
+    EXPECT_NEAR(kept.at("radius1Step2"), radius, 1e-9);
+}
+
+TEST(SolidCommandsTest, AnEdgeThatIsARingHasOneRadiusWhereItCloses) {
+    PartWindow w;
+    hz::doc::Document& doc = *w.activeDocument();
+    doc.featureTree().addFeature(hz::doc::PrimitiveFeature::makeCylinder(10.0, 8.0));
+    ASSERT_TRUE(doc.rebuildModel());
+    FormFiller filler(QStringLiteral("Fillet"),
+                      FormAnswers()
+                          .check(QStringLiteral("edges"), {QStringLiteral("around (0, 0, 8)")})
+                          .then([&](QDialog& form) {
+                              click(form, "changes");
+                              EXPECT_EQ(form.findChild<QWidget*>(QStringLiteral("radius1Stop")),
+                                        nullptr);
+                              click(form, "radius1Add");
+                              spinNamed(form, "radius1Step1").setValue(2.0);
+                          }));
+    action(w, "action_fillet-3d")->trigger();
+    ASSERT_TRUE(filler.seen());
+    settle(w);
+    ASSERT_EQ(doc.featureTree().featureCount(), 2u)
+        << w.statusBar()->currentMessage().toStdString();
+    const auto& fillet = dynamic_cast<const hz::doc::FilletFeature&>(*doc.featureTree().feature(1));
+    ASSERT_EQ(fillet.changing().size(), 1u);
+    EXPECT_EQ(fillet.changing()[0].radii.size(), 3u);
+    EXPECT_NE(doc.solid(), nullptr);
 }
 
 TEST(SolidCommandsTest, ShellOpensTheChosenFace) {

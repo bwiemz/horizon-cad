@@ -1,5 +1,6 @@
 #include "horizon/ui/FeatureForm.h"
 
+#include <QCheckBox>
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QDialogButtonBox>
@@ -141,6 +142,17 @@ std::vector<int> FeatureForm::checkedRows(const QListWidget* list) {
         if (list->item(i)->checkState() == Qt::Checked) rows.push_back(i);
     }
     return rows;
+}
+
+QCheckBox* FeatureForm::flag(const QString& name, const QString& text) {
+    auto* box = new QCheckBox(text, &m_dialog);
+    box->setObjectName(name);
+    m_form->addRow(box);
+    return box;
+}
+
+void FeatureForm::wide(QWidget* fields) {
+    m_form->addRow(fields);
 }
 
 bool FeatureForm::exec() {

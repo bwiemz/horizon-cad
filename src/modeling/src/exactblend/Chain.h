@@ -21,10 +21,11 @@ using Sizes = std::array<double, 2>;
 /// An edge chosen, its sizes by its own half-edge.
 struct Chosen {
     topo::TopologyID edge;
-    Sizes size = {};        ///< the largest, where they change along it
-    Stops stops = {};       ///< as they change
-    std::string name = {};  ///< what its blend is named after; its own name where there is none
-    bool followed = false;  ///< not chosen itself (Taken::followed)
+    Sizes size = {};          ///< the largest, where they change along it
+    Stops stops = {};         ///< as they change
+    std::string name = {};    ///< what its blend is named after; its own name where there is none
+    bool followed = false;    ///< not chosen itself (Taken::followed)
+    bool fromItsEnd = false;  ///< its pieces are numbered from where its half-edge ends
 };
 
 /// An edge to be blended.
@@ -37,6 +38,9 @@ struct Taken {
     bool followed = false;  ///< not chosen, but it carries on smoothly from one that was
     std::size_t place = 0;  ///< the edge's among the part's
     std::string name = {};  ///< what its blend is named after
+    /// Whether the pieces its blend falls into are numbered from where the edge's own half-edge
+    /// ends, and not from where that starts.
+    bool fromItsEnd = false;
 
     const topo::Edge& edge() const { return *along->edge; }
     /// Its sizes where @p along, one of its half-edges, starts or ends, by that one.

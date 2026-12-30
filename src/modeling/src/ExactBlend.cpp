@@ -507,6 +507,8 @@ BlendResult fillet(const topo::Solid& part, const std::vector<BlendEdge>& edges,
         for (const RadiusAt& stop : each.radii) {
             one.stops.push_back({stop.at, stop.radius / largest});
         }
+        if (each.fromItsEnd) one.stops = turned(one.stops);
+        one.fromItsEnd = each.fromItsEnd;
     }
     return run(part, chosen, true, feature);
 }

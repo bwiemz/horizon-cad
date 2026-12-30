@@ -4250,6 +4250,7 @@ void MainWindow::onFeatureDoubleClicked(int featureIndex) {
             case Kind::Length: {
                 auto* spin = form.length(key, parameterLabel(name) + QStringLiteral(":"), value,
                                          -1e9, 1e9, 4);
+                spin->setToolTip(edgeOfParameter(*feat, name));
                 spin->setResolver(resolverFor(math::QuantityKind::Length));
                 if (const std::string kept = expressionOf(name); !kept.empty()) {
                     spin->setExpression(kept, value);
@@ -4372,6 +4373,13 @@ void MainWindow::onFeatureDoubleClicked(int featureIndex) {
         for (const std::string& name : doc::refusedVectors(*target, changedVectors)) {
             refused << parameterLabel(name);
             changedVectors.erase(name);
+        }
+    }
+    // A number given in a field that shows no expression (a count, a choice, a plain number)
+    // replaces the one it had: else the next build would work that out again over the number.
+    for (const auto& [name, value] : changed) {
+        if (!fields.at(name).expression && !expressionOf(name).empty()) {
+            changedExpressions[name] = "";
         }
     }
     if (!refused.isEmpty()) {

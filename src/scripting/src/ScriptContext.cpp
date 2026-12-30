@@ -1,7 +1,12 @@
 #include "horizon/scripting/ScriptContext.h"
 
+#include <algorithm>
 #include <cmath>
+#include <map>
 #include <memory>
+#include <optional>
+#include <set>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -14,12 +19,16 @@
 #include "horizon/fileio/DrawingExport.h"
 #include "horizon/math/BoundingBox.h"
 #include "horizon/math/Vec2.h"
+#include "horizon/modeling/ExactBlend.h"
 #include "horizon/modeling/ExactBounds.h"
+#include "horizon/modeling/PartPicks.h"
 #include "horizon/simulation/HeatTransfer.h"
 #include "horizon/simulation/LinearStaticSolver.h"
 #include "horizon/simulation/Material.h"
 #include "horizon/simulation/ModalSolver.h"
 #include "horizon/simulation/SolidMesher.h"
+#include "horizon/topology/HalfEdge.h"
+#include "horizon/topology/TopologyID.h"
 
 namespace hz::script {
 
@@ -100,6 +109,31 @@ std::string ScriptContext::lastError() const {
     return m_document.lastBuildMessage();
 }
 
+std::vector<ScriptContext::EdgeInfo> ScriptContext::edges() const {
+    std::vector<EdgeInfo> all;
+    const topo::Solid* solid = m_document.solid();
+    if (solid == nullptr) return all;
+    for (const model::EdgePick& pick : model::edgePicks(*solid)) {
+        EdgeInfo& edge = all.emplace_back();
+        edge.name = pick.name;
+        edge.start = pick.from;
+        edge.end = pick.to;
+        edge.middle = pick.middle;
+        edge.straight = pick.isStraight;
+        std::set<std::string> beside;
+        for (const topo::Edge* piece : pick.edges) {
+            edge.length += model::lengthOf(*piece);
+            for (const topo::HalfEdge* side : {piece->halfEdge, piece->halfEdge->twin}) {
+                if (side != nullptr && side->face != nullptr) {
+                    beside.insert(model::logicalFace(side->face->topoId.tag()));
+                }
+            }
+        }
+        edge.beside.assign(beside.begin(), beside.end());
+    }
+    return all;
+}
+
 int ScriptContext::addRectangleSketch(double w, double h) {
     auto sketch = std::make_shared<doc::Sketch>();
     sketch->addEntity(std::make_shared<draft::DraftLine>(Vec2(0, 0), Vec2(w, 0)));
@@ -139,6 +173,50 @@ bool ScriptContext::addLinearPattern(const Vec3& direction, double spacing, int 
     if (count < 1) return false;
     addFeature(m_document, doc::PatternFeature::makeLinear(direction, spacing, count));
     return true;
+}
+
+void ScriptContext::addFillet(const std::map<std::string, Radii>& edges) {
+    const topo::Solid* solid = m_document.solid();
+    if (solid == nullptr) {
+        throw std::invalid_argument("there is no solid to round: add a feature and rebuild");
+    }
+    if (edges.empty()) throw std::invalid_argument("no edge is given to round");
+    std::vector<topo::TopologyID> constant;
+    std::vector<doc::EdgeRadii> changing;
+    std::optional<double> radius;
+    for (const auto& [name, radii] : edges) {
+        const std::string of = "the radii of the edge '" + name + "' ";
+        for (const auto& [at, size] : radii) {
+            if (!std::isfinite(size) || size <= 0.0) {
+                throw std::invalid_argument(of + "must be more than 0");
+            }
+            if (!(at >= 0.0 && at <= 1.0)) {
+                throw std::invalid_argument(of + "must be at places from 0, its start, to 1");
+            }
+        }
+        const bool isOne = radii.size() == 1;
+        if (radii.empty() ||
+            (!isOne && (radii.front().first != 0.0 || radii.back().first != 1.0))) {
+            throw std::invalid_argument(of + "must go from 0, its start, to 1, its end");
+        }
+        std::vector<model::exact::RadiusAt> along;
+        for (const auto& [at, size] : radii) along.push_back({at, size});
+        if (isOne) along = {{0.0, radii.front().second}, {1.0, radii.front().second}};
+        auto made = doc::EdgeRadii::along(*solid, name, std::move(along));
+        if (!made) {
+            throw std::invalid_argument("the solid has no edge '" + name +
+                                        "': edges() gives the names of those it has");
+        }
+        // One radius for all that have it all along, and another edge's as that edge's own.
+        if (isOne && radius.value_or(radii.front().second) == radii.front().second) {
+            radius = radii.front().second;
+            constant.push_back(made->edge);
+        } else {
+            changing.push_back(std::move(*made));
+        }
+    }
+    addFeature(m_document, std::make_unique<doc::FilletFeature>(
+                               std::move(constant), radius.value_or(1.0), std::move(changing)));
 }
 
 void ScriptContext::addDatumPlane(const Vec3& origin, const Vec3& normal, const Vec3& xAxis) {

@@ -1,5 +1,6 @@
 #include "horizon/ui/PartCommands.h"
 
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QListWidget>
@@ -25,6 +26,7 @@
 #include "horizon/modeling/ReferenceGeometry.h"
 #include "horizon/render/Camera.h"
 #include "horizon/topology/Solid.h"
+#include "horizon/ui/EdgeRadiiTable.h"
 #include "horizon/ui/FeatureForm.h"
 #include "horizon/ui/ModelPicks.h"
 #include "horizon/ui/QuantitySpinBox.h"
@@ -569,6 +571,26 @@ void PartCommands::addEdgeFeature(bool fillet) {
                              0.001, 1e6);
     auto* list = form.checklist(QStringLiteral("edges"), tr("Edges:"), edges.items);
     checkClicked(list, edges, m_host.viewport().modelSelection(), true);
+    QCheckBox* changes = nullptr;
+    EdgeRadiiTable* radii = nullptr;
+    if (fillet) {
+        changes = form.flag(QStringLiteral("changes"), tr("The radius changes along the edges"));
+        radii = new EdgeRadiiTable(*solid, part().lengthUnit(), &form.dialog());
+        radii->hide();
+        form.wide(radii);
+        radii->setRadius(size->value());
+        const auto show = [changes, radii, list] {
+            radii->setVisible(changes->isChecked());
+            // The fields of many edges take a while to make, for one who has no use for them.
+            if (changes->isChecked()) radii->showEdges(FeatureForm::checkedRows(list));
+        };
+        QObject::connect(changes, &QCheckBox::toggled, &form.dialog(), [show, &form] {
+            show();
+            form.dialog().adjustSize();
+        });
+        QObject::connect(list, &QListWidget::itemChanged, &form.dialog(), show);
+        QObject::connect(size, &QDoubleSpinBox::valueChanged, radii, &EdgeRadiiTable::setRadius);
+    }
     if (!form.exec()) return;
 
     std::vector<topo::TopologyID> chosen;
@@ -581,7 +603,9 @@ void PartCommands::addEdgeFeature(bool fillet) {
     }
     std::unique_ptr<doc::Feature> feature;
     if (fillet) {
-        feature = std::make_unique<doc::FilletFeature>(std::move(chosen), size->value());
+        auto changing = changes->isChecked() ? radii->radii() : std::vector<doc::EdgeRadii>();
+        feature = std::make_unique<doc::FilletFeature>(std::move(chosen), size->value(),
+                                                       std::move(changing));
     } else {
         feature = std::make_unique<doc::ChamferFeature>(std::move(chosen), size->value());
     }

@@ -15,6 +15,9 @@
 class QComboBox;
 class QListWidget;
 
+namespace hz::doc {
+class Feature;
+}  // namespace hz::doc
 namespace hz::topo {
 class Solid;
 }  // namespace hz::topo
@@ -51,6 +54,10 @@ void checkClicked(QListWidget* list, const PickList& picks,
 
 /// How a feature's parameter or vector is labelled in its edit form.
 QString parameterLabel(const std::string& name);
+
+/// The edge that @p feature's parameter @p name is of, by its name, as the lists of edges have it
+/// for a tooltip; empty for a parameter that is of no one edge.
+QString edgeOfParameter(const doc::Feature& feature, const std::string& name);
 
 /// A plane to sketch on, and how it is listed.
 struct PlaneChoice {

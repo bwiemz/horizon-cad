@@ -25,6 +25,7 @@
 #include "horizon/modeling/ExactBlend.h"
 #include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/ExactPrimitives.h"
+#include "horizon/modeling/PartPicks.h"
 #include "horizon/topology/HalfEdge.h"
 #include "horizon/topology/Solid.h"
 
@@ -107,6 +108,34 @@ TEST(ExactBlendChanging, HasTheRadiiItIsGiven) {
             }
         }
     }
+}
+
+/// Radii given from the edge's other end are the same turned round, but that its pieces are
+/// numbered as they were given.
+TEST(ExactBlendChanging, MayBeGivenFromEitherEnd) {
+    const SolidPtr part = box();
+    const Vec3 on(20, 10, 10);
+    const hz::topo::Edge& edge = edgeAt(*part, on);
+    const std::string name = "round/fillet/" + edge.topoId.tag();
+    const auto of = [&](Radii radii, bool fromItsEnd) {
+        return expectOne(
+            exact::fillet(*part, {{edge.topoId, 0, std::move(radii), fromItsEnd}}, "round"));
+    };
+    const SolidPtr one = of({{0, 1}, {0.25, 3}, {1, 2}}, false);
+    const SolidPtr other = of({{0, 2}, {0.75, 3}, {1, 1}}, true);
+    ASSERT_NE(one, nullptr);
+    ASSERT_NE(other, nullptr);
+    EXPECT_NEAR(volumeOf(one), volumeOf(other), 1e-10);
+    const auto areaOf = [&](const SolidPtr& made, const std::string& piece) {
+        for (const auto& face : made->faces()) {
+            if (face.topoId.tag() == name + piece) return *hz::model::areaOf(face);
+        }
+        return 0.0;
+    };
+    EXPECT_NEAR(areaOf(one, "/0"), areaOf(other, "/1"), 1e-9);
+    EXPECT_NEAR(areaOf(one, "/1"), areaOf(other, "/0"), 1e-9);
+    EXPECT_GT(areaOf(one, "/1"), 2 * areaOf(one, "/0"));
+    EXPECT_EQ(madeIn(*one), madeIn(*other));
 }
 
 /// One face for each piece of the edge along which the radius goes one way: none ends where it

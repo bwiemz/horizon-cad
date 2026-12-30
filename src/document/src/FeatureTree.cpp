@@ -790,10 +790,67 @@ bool ShellFeature::applyTo(BuiltPart& part, const BuildContext& /*context*/,
 
 math::IdCounter<int> FilletFeature::s_nextID{1};
 
-FilletFeature::FilletFeature(std::vector<topo::TopologyID> edgeIds, double radius)
+namespace {
+
+/// Calls @p with (name, value, whether it is a place) for each parameter that the radii along
+/// @p changing have, a list of a fillet's or what one keeps of it.
+template <typename Changing, typename With>
+void forRadiiAlong(Changing& changing, With&& with) {
+    for (std::size_t k = 0; k < changing.size(); ++k) {
+        auto& radii = changing[k].radii;
+        if (radii.empty()) continue;  // of a file that says nothing: the build refuses it
+        const std::string of = "radius" + std::to_string(k + 1);
+        with(of + "Start", radii.front().radius, false);
+        for (std::size_t j = 1; j + 1 < radii.size(); ++j) {
+            const std::string step = of + "Step" + std::to_string(j);
+            with(step, radii[j].radius, false);
+            with(step + "Place", radii[j].at, true);
+        }
+        if (radii.size() > 1) with(of + "Stop", radii.back().radius, false);
+    }
+}
+
+/// Calls @p with (name) for each face that @p way, an edge's, has the name of.
+template <typename Way, typename With>
+void forFacesOf(Way& way, With&& with) {
+    for (auto& face : way.atStart) with(face);
+    for (auto& face : way.atEnd) with(face);
+    with(way.left);
+}
+
+}  // namespace
+
+double EdgeRadii::largest() const {
+    double most = 0.0;
+    for (const model::exact::RadiusAt& each : radii) most = std::max(most, each.radius);
+    return most;
+}
+
+std::optional<EdgeRadii> EdgeRadii::along(const topo::Solid& part, const std::string& edge,
+                                          std::vector<model::exact::RadiusAt> radii) {
+    const std::vector<const topo::Edge*> found = model::findEdges(part, edge);
+    if (found.empty()) return std::nullopt;
+    return EdgeRadii{topo::TopologyID::fromTag(edge), model::edgeWayOf(*found.front()),
+                     std::move(radii)};
+}
+
+FilletFeature::FilletFeature(std::vector<topo::TopologyID> edgeIds, double radius,
+                             std::vector<EdgeRadii> changing)
     : m_edgeIds(std::move(edgeIds)),
       m_radius(radius),
-      m_featureID("fillet_" + std::to_string(s_nextID.next())) {}
+      m_changing(std::move(changing)),
+      m_featureID("fillet_" + std::to_string(s_nextID.next())) {
+    for (const EdgeRadii& each : m_changing) addStoredListEntry(m_edgeIds, each.edge.tag());
+}
+
+bool FilletFeature::hasConstant() const {
+    // One that has lost all its edges keeps the radius it had.
+    if (m_changing.empty()) return true;
+    return std::any_of(m_edgeIds.begin(), m_edgeIds.end(), [this](const topo::TopologyID& edge) {
+        return std::none_of(m_changing.begin(), m_changing.end(),
+                            [&edge](const EdgeRadii& each) { return each.edge == edge; });
+    });
+}
 
 std::string FilletFeature::name() const {
     return "Fillet";
@@ -810,10 +867,37 @@ void FilletFeature::restoreFeatureID(const std::string& id) {
 }
 
 std::vector<StoredReference> FilletFeature::storedReferences() const {
-    return blendedList(m_edgeIds, "an edge it rounds");
+    std::vector<StoredReference> references = blendedList(m_edgeIds, "an edge it rounds");
+    for (const EdgeRadii& each : m_changing) {
+        forFacesOf(each.way, [&references](const std::string& face) {
+            references.push_back({StoredReference::Kind::Face, face,
+                                  "a face that tells the ends of an edge it rounds apart"});
+        });
+    }
+    return references;
 }
 
 void FilletFeature::setStoredReference(std::size_t index, std::string name) {
+    if (index >= m_edgeIds.size()) {
+        index -= m_edgeIds.size();
+        for (EdgeRadii& each : m_changing) {
+            forFacesOf(each.way, [&](std::string& face) {
+                if (index-- == 0) face = name;
+            });
+        }
+        return;
+    }
+    // The radii along an edge go where it goes.
+    const topo::TopologyID before = m_edgeIds[index];
+    if (name.empty()) {
+        m_changing.erase(
+            std::remove_if(m_changing.begin(), m_changing.end(),
+                           [&before](const EdgeRadii& each) { return each.edge == before; }),
+            m_changing.end());
+    }
+    for (EdgeRadii& each : m_changing) {
+        if (each.edge == before) each.edge = topo::TopologyID::fromTag(name);
+    }
     setStoredListEntry(m_edgeIds, index, std::move(name));
 }
 
@@ -822,9 +906,20 @@ void FilletFeature::addStoredReference(std::string name) {
 }
 
 std::map<std::string, double> FilletFeature::parameters() const {
-    return {{"radius", m_radius},
-            {"arcSegments", static_cast<double>(arcSegments())},
-            {"chordTolerance", m_chordTolerance}};
+    std::map<std::string, double> all = {{"arcSegments", static_cast<double>(arcSegments())},
+                                         {"chordTolerance", m_chordTolerance}};
+    if (hasConstant()) all["radius"] = m_radius;
+    forRadiiAlong(m_changing,
+                  [&all](const std::string& name, double value, bool) { all[name] = value; });
+    return all;
+}
+
+Feature::ParameterKind FilletFeature::parameterKind(const std::string& name) const {
+    ParameterKind kind = Feature::parameterKind(name);
+    forRadiiAlong(m_changing, [&](const std::string& each, double, bool isPlace) {
+        if (isPlace && each == name) kind = ParameterKind::Number;
+    });
+    return kind;
 }
 
 bool FilletFeature::setParameter(const std::string& name, double value) {
@@ -838,26 +933,89 @@ bool FilletFeature::setParameter(const std::string& name, double value) {
         return true;
     }
     if (name == "chordTolerance") return setChordTolerance(m_chordTolerance, value);
-    return false;
+    bool isSet = false;
+    forRadiiAlong(m_changing, [&](const std::string& each, double& kept, bool isPlace) {
+        // A place is on the way, not at an end: those have a radius of their own.
+        if (each != name || !std::isfinite(value) || value <= 0.0) return;
+        if (isPlace && value >= 1.0) return;
+        kept = value;
+        isSet = true;
+    });
+    return isSet;
 }
 
 int FilletFeature::arcSegments() const {
     if (!(m_chordTolerance > 0.0)) return m_arcSegments;
+    double largest = hasConstant() ? m_radius : 0.0;
+    for (const EdgeRadii& each : m_changing) largest = std::max(largest, each.largest());
     // Of a quarter turn, what a square edge's blend spans.
-    return std::max(
-        1, static_cast<int>(
-               std::ceil(model::ChordResolution::forTolerance(m_radius, m_chordTolerance) / 4.0)));
+    return std::max(1, static_cast<int>(std::ceil(
+                           model::ChordResolution::forTolerance(largest, m_chordTolerance) / 4.0)));
+}
+
+std::optional<FilletFeature::Rounded> FilletFeature::changingIn(const BuiltPart& part,
+                                                                std::string* reason) const {
+    Rounded rounded;
+    if (m_changing.empty()) return rounded;
+    const auto refuse = [reason](std::string why) {
+        if (reason) *reason = std::move(why);
+        return std::nullopt;
+    };
+    const std::vector<const topo::Solid*> bodies = part.bodies();
+    std::map<const topo::Edge*, std::size_t> chosen;  // how many of its edges each is
+    for (const topo::TopologyID& name : m_edgeIds) {
+        for (const topo::Edge* edge : model::findEdges(bodies, name.tag())) ++chosen[edge];
+    }
+    for (const EdgeRadii& each : m_changing) {
+        const auto found = model::findEdges(bodies, each.edge.tag());
+        if (found.empty()) return refuse("the part has no edge " + each.edge.tag());
+        if (found.size() > 1) {
+            return refuse("the edge " + each.edge.tag() + " is in " + std::to_string(found.size()) +
+                          " pieces, and the radii along it are those of one edge: round each piece "
+                          "with radii of its own");
+        }
+        const topo::Edge& edge = *found.front();
+        if (chosen[&edge] > 1) {
+            return refuse("the edge " + edge.topoId.tag() +
+                          " is chosen twice, once with a radius that changes along it");
+        }
+        if (rounded.count(edge.topoId.tag()) != 0) {
+            return refuse("the edge " + edge.topoId.tag() + " has radii along it given twice");
+        }
+        const auto onward = model::runsThatWay(bodies, edge, each.way);
+        if (!onward) {
+            return refuse(
+                "which end of the edge " + edge.topoId.tag() +
+                " its radii start at cannot be told any more: none of the faces that were "
+                "about it is there");
+        }
+        std::vector<model::exact::RadiusAt> radii = each.radii;
+        for (const model::exact::RadiusAt& at : radii) {
+            if (!std::isfinite(at.at)) return refuse("a place along an edge is to be a number");
+        }
+        std::stable_sort(radii.begin(), radii.end(),
+                         [](const auto& a, const auto& b) { return a.at < b.at; });
+        rounded[edge.topoId.tag()] = {edge.topoId, 0.0, std::move(radii), !*onward};
+    }
+    return rounded;
 }
 
 bool FilletFeature::applyTo(BuiltPart& part, const BuildContext& /*context*/,
                             std::string* reason) const {
     if (!hasBody(part, "fillet", reason)) return false;
+    const std::optional<Rounded> changing = changingIn(part, reason);
+    if (!changing) return false;
     return part.blend(
         *this, m_edgeIds,
-        [this](const topo::Solid& body, const std::vector<topo::TopologyID>& edges) {
+        [&](const topo::Solid& body, const std::vector<topo::TopologyID>& edges) {
             std::vector<model::exact::BlendEdge> rounded;
             rounded.reserve(edges.size());
-            for (const topo::TopologyID& edge : edges) rounded.push_back({edge, m_radius, {}});
+            for (const topo::TopologyID& edge : edges) {
+                const auto along = changing->find(edge.tag());
+                rounded.push_back(along != changing->end()
+                                      ? along->second
+                                      : model::exact::BlendEdge{edge, m_radius});
+            }
             return model::exact::fillet(body, rounded, m_featureID);
         },
         reason);

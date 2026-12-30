@@ -6,8 +6,11 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <regex>
 #include <set>
+#include <string>
 
+#include "horizon/document/FeatureTree.h"
 #include "horizon/modeling/FacePlane.h"
 #include "horizon/modeling/MateGeometry.h"
 #include "horizon/modeling/Naming.h"
@@ -22,6 +25,13 @@ namespace {
 /// A message of the window's (hz::ui::MainWindow), where these were first.
 QString said(const char* text) {
     return QCoreApplication::translate("hz::ui::MainWindow", text);
+}
+
+/// The names of a fillet's radii along an edge, and of their places, by the edge's number and
+/// theirs (FilletFeature::parameters).
+const std::regex& radiusAlong() {
+    static const std::regex names("radius([0-9]{1,9})(Start|Stop|Step([0-9]+)(Place)?)");
+    return names;
 }
 
 /// What an edge is, and where.
@@ -172,8 +182,33 @@ QString parameterLabel(const std::string& name) {
         {"face", QT_TRANSLATE_NOOP("hz::ui::MainWindow", "Into the face")},
     };
     const auto it = labels.find(name);
-    return it != labels.end() ? QCoreApplication::translate("hz::ui::MainWindow", it->second)
-                              : QString::fromStdString(name);
+    if (it != labels.end()) return QCoreApplication::translate("hz::ui::MainWindow", it->second);
+    std::smatch found;
+    if (!std::regex_match(name, found, radiusAlong())) return QString::fromStdString(name);
+    const QString edge = QString::fromStdString(found[1]);
+    if (found[2] == "Start") {
+        return said(QT_TRANSLATE_NOOP("hz::ui::MainWindow", "Radius where edge %1 starts"))
+            .arg(edge);
+    }
+    if (found[2] == "Stop") {
+        return said(QT_TRANSLATE_NOOP("hz::ui::MainWindow", "Radius where edge %1 ends")).arg(edge);
+    }
+    const QString step = QString::fromStdString(found[3]);
+    if (found[4].matched) {
+        return said(QT_TRANSLATE_NOOP("hz::ui::MainWindow", "Place %2 on edge %1, from 0 to 1"))
+            .arg(edge, step);
+    }
+    return said(QT_TRANSLATE_NOOP("hz::ui::MainWindow", "Radius at place %2 on edge %1"))
+        .arg(edge, step);
+}
+
+QString edgeOfParameter(const doc::Feature& feature, const std::string& name) {
+    const auto* fillet = dynamic_cast<const doc::FilletFeature*>(&feature);
+    std::smatch found;
+    if (fillet == nullptr || !std::regex_match(name, found, radiusAlong())) return {};
+    const std::size_t number = std::stoul(found[1]);
+    if (number < 1 || number > fillet->changing().size()) return {};
+    return QString::fromStdString(fillet->changing()[number - 1].edge.tag());
 }
 
 std::vector<PlaneChoice> planarFacesOf(const topo::Solid& solid) {

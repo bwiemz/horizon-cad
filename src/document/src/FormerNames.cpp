@@ -470,7 +470,8 @@ NamesRead readNames(const Feature& feature, const std::string& owner, const Name
         if (now.lost != nullptr) {
             notCarried.push_back(
                 referenceNotCarried(owner, reference.name, reference.what, now.lost));
-        } else if (!kept.emplace(reference.what, now.name).second && now.name != reference.name) {
+        } else if (!kept.emplace(reference.what, now.name).second && reference.isListed &&
+                   now.name != reference.name) {
             now.name.clear();  // one now with another of the list
         } else if (now.allRound) {
             notCarried.push_back(owner + ": " + reference.what + " is all of " + now.name +
@@ -538,7 +539,7 @@ std::vector<std::string> copiesTaken(const Feature& feature, const BuildContext&
             for (const topo::Face* face : model::findFaces(bodies, reference.name)) {
                 kept.insert(face->topoId.tag());
             }
-        } else {
+        } else if (reference.kind == StoredReference::Kind::Edge) {
             for (const topo::Edge* edge : model::findEdges(bodies, reference.name)) {
                 kept.insert(edge->topoId.tag());
             }
@@ -549,6 +550,7 @@ std::vector<std::string> copiesTaken(const Feature& feature, const BuildContext&
     };
     for (const StoredReference& reference : references) {
         if (!ofShell) {
+            if (reference.kind != StoredReference::Kind::Edge) continue;
             // As each body was rounded by itself.
             for (const topo::Solid* body : bodies) {
                 for (const topo::Edge* edge : model::findEdges(*body, reference.name)) {

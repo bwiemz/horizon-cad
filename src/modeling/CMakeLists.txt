@@ -15,6 +15,7 @@ add_library(hz_modeling STATIC
     src/PartPicks.cpp
     src/DraftedCurve.cpp
     src/EdgeProjection.cpp
+    src/EdgeWay.cpp
     src/AssemblySolver.cpp
     src/Pattern.cpp
     src/Naming.cpp

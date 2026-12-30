@@ -188,7 +188,7 @@ Gathered gather(const topo::Solid& part, const std::vector<Chosen>& edges) {
     chosen.reserve(edges.size());
     for (const Chosen& each : edges) {
         chosen.push_back({byName.at(each.edge.tag())->halfEdge, each.size, each.stops,
-                          each.followed, 0, each.name});
+                          each.followed, 0, each.name, each.fromItsEnd});
     }
     std::sort(chosen.begin(), chosen.end(), [&](const Taken& a, const Taken& b) {
         return placeOfEdge.at(&a.edge()) < placeOfEdge.at(&b.edge());

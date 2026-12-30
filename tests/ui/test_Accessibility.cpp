@@ -21,8 +21,12 @@
 
 #include "UiTestSupport.h"
 #include "horizon/document/ConfigurationTable.h"
+#include "horizon/document/Document.h"
+#include "horizon/document/FeatureTree.h"
+#include "horizon/math/Units.h"
 #include "horizon/ui/CommandPalette.h"
 #include "horizon/ui/ConfigurationsDialog.h"
+#include "horizon/ui/EdgeRadiiTable.h"
 #include "horizon/ui/FeatureForm.h"
 #include "horizon/ui/HelpWindow.h"
 #include "horizon/ui/InsertBlockDialog.h"
@@ -104,6 +108,16 @@ TEST(AccessibilityTest, EveryControlOfEachDialogHasAName) {
     dialogs.emplace_back("Insert Block", std::make_unique<hz::ui::InsertBlockDialog>(
                                              std::vector<std::string>{"bolt"}));
     dialogs.emplace_back("User Guide", std::make_unique<hz::ui::HelpWindow>());
+    hz::doc::Document part;
+    part.featureTree().addFeature(hz::doc::PrimitiveFeature::makeBox(1, 2, 3));
+    ASSERT_TRUE(part.rebuildModel());
+    auto radii =
+        std::make_unique<hz::ui::EdgeRadiiTable>(*part.solid(), hz::math::LengthUnit::Millimetre);
+    radii->showEdges({0, 1});
+    auto* add = radii->findChild<QAbstractButton*>(QStringLiteral("radius1Add"));
+    ASSERT_NE(add, nullptr);
+    add->click();
+    dialogs.emplace_back("Radii along the edges", std::move(radii));
     for (auto& [name, dialog] : dialogs) {
         dialog->show();
         QApplication::processEvents();

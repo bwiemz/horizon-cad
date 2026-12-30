@@ -1607,8 +1607,8 @@ a user can see. Each is several PRs.
 
    *What is left,* and no stage is to come for it:
    - guide curves, a twist or a change of size along a path, a loft to a point,
-     sections with holes, and a dialog for a fillet whose radius changes. Each
-     is a feature of its own;
+     and sections with holes. Each is a feature of its own. A fillet whose
+     radius changes was on this list, and has had its dialog since 2026-12-30;
    - refusals that a user would not expect: fillets of unequal radii at a
      corner, hollows that fall into two, drafts that leave a face no place.
      Each names the face or the edge, and is where the kernel grows next.
@@ -1627,8 +1627,8 @@ The seven stages took from 2026-11-24 to 2026-12-30.
 3. **Exact Booleans.** Met, and the BSP is gone.
 4. **Exact blends.** Met for a constant radius between any two faces, with the
    corners where they meet, and for bevels. A radius that changes along an edge
-   is made by the library, and no dialog asks for it. At a corner of three or
-   more, unequal radii are refused.
+   was made by the library alone when the stages ended, and is asked for in the
+   Fillet form since. At a corner of three or more, unequal radii are refused.
 5. **Every existing feature keeps working.** Met. What was built before and is
    refused now is listed where each operation was switched over, and says why.
 6. **Exact numbers.** Met: every catalogue is held to 1e-9 of its closed forms

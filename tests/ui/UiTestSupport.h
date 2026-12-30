@@ -26,6 +26,7 @@
 #include <QStringList>
 #include <QTimer>
 #include <QWidget>
+#include <functional>
 #include <limits>
 #include <map>
 #include <optional>
@@ -218,6 +219,11 @@ struct FormAnswers {
         operation = how;
         return *this;
     }
+    /// What else is done in the form, once it is filled.
+    FormAnswers& then(std::function<void(QDialog&)> what) {
+        last = std::move(what);
+        return *this;
+    }
     /// Reject the form instead.
     FormAnswers& reject() {
         cancel = true;
@@ -231,6 +237,7 @@ struct FormAnswers {
     std::map<QString, QString> choicesContaining;
     std::map<QString, QStringList> checks;
     std::optional<doc::BodyOperation> operation;
+    std::function<void(QDialog&)> last;
     bool cancel = false;
 };
 
@@ -286,6 +293,7 @@ private:
             dialog->reject();
             return;
         }
+        if (m_answers.last) m_answers.last(*dialog);
         dialog->accept();
     }
 

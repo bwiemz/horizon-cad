@@ -4,11 +4,14 @@
 #include <pybind11/operators.h>
 #include <pybind11/stl.h>
 
+#include <map>
 #include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <variant>
+#include <vector>
 
 #include "horizon/cam/FeedsAndSpeeds.h"
 #include "horizon/cam/GcodeWriter.h"
@@ -78,6 +81,29 @@ auto viaHandle(R (ScriptContext::*method)(Args...) const) {
     return [method](const DocHandle& handle, Args... args) -> R {
         return (handle.context().*method)(std::forward<Args>(args)...);
     };
+}
+
+/// A radius as a script gives it: one for all of an edge, or (place, radius) pairs along it.
+using GivenRadii = std::variant<double, ScriptContext::Radii>;
+
+ScriptContext::Radii radiiOf(const GivenRadii& given) {
+    if (const double* one = std::get_if<double>(&given)) return {{0.0, *one}};
+    return std::get<ScriptContext::Radii>(given);
+}
+
+/// doc.add_fillet(["edge", ...], radius)
+void addFilletOf(const DocHandle& doc, const std::vector<std::string>& edges,
+                 const GivenRadii& radius) {
+    std::map<std::string, ScriptContext::Radii> all;
+    for (const std::string& edge : edges) all[edge] = radiiOf(radius);
+    doc.context().addFillet(all);
+}
+
+/// doc.add_fillet({"edge": radius, ...})
+void addFilletEach(const DocHandle& doc, const std::map<std::string, GivenRadii>& edges) {
+    std::map<std::string, ScriptContext::Radii> all;
+    for (const auto& [edge, radius] : edges) all[edge] = radiiOf(radius);
+    doc.context().addFillet(all);
 }
 
 }  // namespace
@@ -285,6 +311,18 @@ PYBIND11_EMBEDDED_MODULE(horizon, m) {
         .def_readonly("max_flux", &ScriptContext::ThermalAnalysisResult::maxFlux)
         .def_readonly("error", &ScriptContext::ThermalAnalysisResult::error);
 
+    py::class_<ScriptContext::EdgeInfo>(m, "Edge")
+        .def_readonly("name", &ScriptContext::EdgeInfo::name)
+        .def_readonly("start", &ScriptContext::EdgeInfo::start)
+        .def_readonly("end", &ScriptContext::EdgeInfo::end)
+        .def_readonly("middle", &ScriptContext::EdgeInfo::middle)
+        .def_readonly("length", &ScriptContext::EdgeInfo::length)
+        .def_readonly("straight", &ScriptContext::EdgeInfo::straight)
+        .def_readonly("beside", &ScriptContext::EdgeInfo::beside)
+        .def("__repr__", [](const ScriptContext::EdgeInfo& edge) {
+            return "Edge('" + edge.name + "', length " + std::to_string(edge.length) + ")";
+        });
+
     // The document is bound through DocHandle, never as a raw ScriptContext*,
     // so a script cannot keep a pointer past its run.
     py::class_<DocHandle, std::shared_ptr<DocHandle>>(m, "Document")
@@ -294,6 +332,10 @@ PYBIND11_EMBEDDED_MODULE(horizon, m) {
         .def("solid_face_count", viaHandle(&ScriptContext::solidFaceCount))
         .def("solid_shell_count", viaHandle(&ScriptContext::solidShellCount))
         .def("last_error", viaHandle(&ScriptContext::lastError))
+        .def(
+            "edges", viaHandle(&ScriptContext::edges),
+            "The edges of the solid, each with its name, start, end, middle, length, whether it is "
+            "straight, and the names of the faces beside it.")
         .def("add_box", viaHandle(&ScriptContext::addBox), py::arg("width"), py::arg("height"),
              py::arg("depth"))
         .def("add_cylinder", viaHandle(&ScriptContext::addCylinder), py::arg("radius"),
@@ -309,6 +351,13 @@ PYBIND11_EMBEDDED_MODULE(horizon, m) {
              py::arg("direction"), py::arg("distance"))
         .def("add_linear_pattern", viaHandle(&ScriptContext::addLinearPattern),
              py::arg("direction"), py::arg("spacing"), py::arg("count"))
+        .def("add_fillet", &addFilletOf, py::arg("edges"), py::arg("radius"),
+             "Round edges of the solid, by the names edges() gives them: with one radius, or with "
+             "[(0, 1), (0.5, 3), (1, 2)], a radius of 1 where each starts, 3 half-way along it and "
+             "2 where it ends.")
+        .def("add_fillet", &addFilletEach, py::arg("edges"),
+             "Round edges of the solid, each with a radius or radii of its own: "
+             "{name: radius, ...}.")
         .def("add_datum_plane", viaHandle(&ScriptContext::addDatumPlane), py::arg("origin"),
              py::arg("normal"), py::arg("x_axis"))
         .def("add_datum_axis", viaHandle(&ScriptContext::addDatumAxis), py::arg("origin"),

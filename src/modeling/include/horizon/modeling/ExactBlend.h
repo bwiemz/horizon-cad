@@ -13,8 +13,8 @@
 
 namespace hz::model::exact {
 
-/// A place along an edge, as the part of its length from where it starts (its own half-edge does),
-/// and the ball's radius there.
+/// A place along an edge, as the part of its length from where it starts, and the ball's radius
+/// there.
 struct RadiusAt {
     double at = 0.0;
     double radius = 0.0;
@@ -27,6 +27,9 @@ struct BlendEdge {
     /// Where there are any, the radius at places along the edge, the first at 0 and the last at 1,
     /// and straight between them; @c radius is not looked at then.
     std::vector<RadiusAt> radii = {};
+    /// Which end @c radii start at: where the edge's own half-edge starts, or, where this is set,
+    /// where that ends.
+    bool fromItsEnd = false;
 };
 
 /// What fillet() and chamfer() give.
@@ -55,7 +58,7 @@ bool isSmooth(const topo::Edge& edge);
 /// change.
 ///
 /// Its new faces are `<feature>/fillet/<edge>`, and where an edge's radius changes one way and then
-/// another, `<feature>/fillet/<edge>/<k>` for each piece of it.
+/// another, `<feature>/fillet/<edge>/<k>` for each piece of it, numbered as its radii go.
 BlendResult fillet(const topo::Solid& part, const std::vector<BlendEdge>& edges,
                    const std::string& feature);
 

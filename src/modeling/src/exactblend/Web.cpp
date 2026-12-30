@@ -280,12 +280,15 @@ Web::Piece pieceOf(const Taken& one, const Part& part, const Sizes& size, const 
     piece.course = {edge.exactCurve, own ? edge.curveStart : edge.curveEnd,
                     own ? edge.curveEnd : edge.curveStart, edge.tolerance, &edge};
     if (!one.stops.empty()) {
-        // By the way the edge itself runs, whichever way it is gone along.
+        // By the way its radii were given, whichever way it is gone along.
         const std::vector<Part> all = partsOf(one.stops);
         const auto place = std::find_if(all.begin(), all.end(),
                                         [&](const Part& each) { return each.at == part.at; });
         const auto k = static_cast<std::size_t>(place - all.begin());
-        if (all.size() > 1) piece.one.name += "/" + std::to_string(own ? k : all.size() - 1 - k);
+        if (all.size() > 1) {
+            const bool onward = own != one.fromItsEnd;
+            piece.one.name += "/" + std::to_string(onward ? k : all.size() - 1 - k);
+        }
         const Measured measured(*one.along);
         piece.course.from = measured.parameterAt(part.at[0]);
         piece.course.to = measured.parameterAt(part.at[1]);

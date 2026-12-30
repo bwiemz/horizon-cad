@@ -327,11 +327,53 @@ std::vector<topo::TopologyID> edgeIds(const CadContext& context, const json& in)
     return ids;
 }
 
+/// The radii along each of "changing", from the edge's `from` in list_edges to its `to`.
+std::vector<doc::EdgeRadii> changingRadii(const CadContext& context, const json& in) {
+    std::vector<doc::EdgeRadii> all;
+    if (!has(in, "changing")) return all;
+    if (!in["changing"].is_array()) throw ArgError("\"changing\" must be an array");
+    for (const json& each : in["changing"]) {
+        if (!each.is_object()) throw ArgError("each of \"changing\" must be an object");
+        const std::string edge = text(each, "edge");
+        std::vector<model::exact::RadiusAt> radii = {{0.0, positive(each, "from_radius")}};
+        if (has(each, "between")) {
+            if (!each["between"].is_array()) throw ArgError("\"between\" must be an array");
+            for (const json& stop : each["between"]) {
+                if (!stop.is_object()) throw ArgError("each of \"between\" must be an object");
+                const double at = number(stop, "at");
+                if (!(at > 0.0 && at < 1.0)) {
+                    throw ArgError(
+                        "\"at\" must be more than 0 and less than 1: it is the part of "
+                        "the edge's length from its \"from\" end");
+                }
+                radii.push_back({at, positive(stop, "radius")});
+            }
+        }
+        radii.push_back({1.0, positive(each, "to_radius")});
+        auto along = doc::EdgeRadii::along(solidOf(context), edge, std::move(radii));
+        if (!along) throw ArgError("there is no edge \"" + edge + "\"; use ids from list_edges");
+        all.push_back(std::move(*along));
+    }
+    return all;
+}
+
 ToolResult fillet(const CadContext& context, const json& in) {
-    const auto ids = edgeIds(context, in);
-    const double radius = positive(in, "radius");
-    return addFeature(context, std::make_unique<doc::FilletFeature>(ids, radius), "Fillet",
-                      {{"edges", ids.size()}});
+    auto changing = changingRadii(context, in);
+    std::vector<topo::TopologyID> ids;
+    if (changing.empty() || has(in, "edges")) ids = edgeIds(context, in);
+    // One given both ways has the radii along it.
+    ids.erase(std::remove_if(ids.begin(), ids.end(),
+                             [&changing](const topo::TopologyID& id) {
+                                 return std::any_of(
+                                     changing.begin(), changing.end(),
+                                     [&id](const doc::EdgeRadii& each) { return each.edge == id; });
+                             }),
+              ids.end());
+    const double radius = ids.empty() ? positive(in, "radius", 1.0) : positive(in, "radius");
+    const std::size_t count = ids.size() + changing.size();
+    return addFeature(
+        context, std::make_unique<doc::FilletFeature>(std::move(ids), radius, std::move(changing)),
+        "Fillet", {{"edges", count}});
 }
 
 ToolResult chamfer(const CadContext& context, const json& in) {
@@ -825,10 +867,27 @@ void registerModelTools(ToolRegistry& registry, const Context& context) {
                 {"shape"})},
         &addPrimitive);
 
-    add({"fillet", "Round edges of the part with a radius. Edge ids come from list_edges.",
-         object({{"edges", arraySchema(json{{"type", "string"}}, "edge ids")},
-                 {"radius", numberSchema("mm")}},
-                {"edges", "radius"})},
+    add({"fillet",
+         "Round edges of the part: \"edges\" with one \"radius\" all along, and \"changing\" with "
+         "a radius that changes evenly from one end of an edge to the other. Give either or both. "
+         "Edge ids come from list_edges.",
+         object({{"edges", arraySchema(json{{"type", "string"}}, "edge ids, for radius")},
+                 {"radius", numberSchema("of edges, mm")},
+                 {"changing",
+                  arraySchema(
+                      object({{"edge", stringSchema("edge id")},
+                              {"from_radius",
+                               numberSchema("at the edge's \"from\" end in list_edges, mm")},
+                              {"to_radius", numberSchema("at its \"to\" end, mm")},
+                              {"between",
+                               arraySchema(object({{"at", numberSchema("part of the edge's length "
+                                                                       "from its \"from\" end, "
+                                                                       "between 0 and 1")},
+                                                   {"radius", numberSchema("mm")}},
+                                                  {"at", "radius"}),
+                                           "radii on the way, if it does not change evenly")}},
+                             {"edge", "from_radius", "to_radius"}),
+                      "edges whose radius changes along them")}})},
         &fillet);
 
     add({"chamfer", "Bevel edges of the part by a distance. Edge ids come from list_edges.",

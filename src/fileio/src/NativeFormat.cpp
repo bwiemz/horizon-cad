@@ -139,6 +139,8 @@ static std::string dumpJson(const json& root, int indent) {
 /// feature's "segments", "arcSegments", "bendSegments" and "chordTolerance" are how finely its
 /// faces are drawn, and no longer what they are cut into: a count of a part of 35 or older that is
 /// under what every part is drawn with is that when it is read. An older build would cut them so.
+/// A fillet says the radii along those of its edges that have not the same all along, "changing",
+/// and by the faces about each which way they go: an older build would round them with the one.
 static constexpr int kFormatVersion = kPartFormat;
 
 /// How a file says @p age of the names it keeps, one from before.
@@ -970,6 +972,20 @@ static json buildDocumentRoot(const doc::Document& doc, bool includeTessellation
             json edges = json::array();
             for (const auto& id : fillet->edgeIds()) edges.push_back(id.tag());
             fObj["edges"] = edges;
+            // Those with another radius at one end than at the other, or on the way.
+            json changing = json::array();
+            for (const doc::EdgeRadii& each : fillet->changing()) {
+                json radii = json::array();
+                for (const auto& at : each.radii) {
+                    radii.push_back({{"at", at.at}, {"radius", at.radius}});
+                }
+                changing.push_back({{"edge", each.edge.tag()},
+                                    {"atStart", each.way.atStart},
+                                    {"atEnd", each.way.atEnd},
+                                    {"left", each.way.left},
+                                    {"radii", std::move(radii)}});
+            }
+            if (!changing.empty()) fObj["changing"] = std::move(changing);
         } else if (const auto* chamfer = dynamic_cast<const doc::ChamferFeature*>(feat)) {
             fObj["type"] = "chamfer";
             fObj["distance"] = chamfer->distance();
@@ -1829,7 +1845,24 @@ static bool loadDocumentRoot(const json& root, int fileVersion, doc::Document& d
                             edges.push_back(topo::TopologyID::fromTag(tagJson.get<std::string>()));
                         }
                     }
-                    auto feat = std::make_unique<doc::FilletFeature>(std::move(edges), radius);
+                    std::vector<doc::EdgeRadii> changing;
+                    if (fObj.contains("changing")) {
+                        for (const auto& each : fObj.at("changing")) {
+                            doc::EdgeRadii& along = changing.emplace_back();
+                            along.edge =
+                                topo::TopologyID::fromTag(each.at("edge").get<std::string>());
+                            using Names = std::vector<std::string>;
+                            along.way = {each.value("atStart", Names{}),
+                                         each.value("atEnd", Names{}),
+                                         each.value("left", std::string())};
+                            for (const auto& at : each.at("radii")) {
+                                along.radii.push_back(
+                                    {at.at("at").get<double>(), at.at("radius").get<double>()});
+                            }
+                        }
+                    }
+                    auto feat = std::make_unique<doc::FilletFeature>(std::move(edges), radius,
+                                                                     std::move(changing));
                     // Absent in files written before the resolution was a
                     // feature property; the feature's own default stands in.
                     if (fObj.contains("arcSegments")) {
