@@ -245,6 +245,52 @@ TEST(GeometricToleranceRendererTest, DatumIsATriangleOnItsEdgeAndABoxedLetter) {
 // On a hole seen end-on, frames leave the circle up and to the left, unless
 // the hole is called out: then they hang under its callout, the hole's
 // datum under them.
+// The rim of a hole in flat faces is a round of chords: a frame and a datum stand on it, as on a
+// circle. They had been put on the longest of its chords, taken for a line through the hole.
+TEST(GeometricToleranceRendererTest, ARimOfChordsIsACircle) {
+    using hz::math::kTwoPi;
+    constexpr int kChords = 24;
+    const TopologyID rim = TopologyID::make("hole", "edge");
+    DrawingView view;
+    view.scale = 2.0;
+    view.boundsMin = {-30.0, -30.0};
+    view.boundsMax = {30.0, 30.0};
+    const auto at = [](int k) {
+        const double angle = kTwoPi * k / kChords;
+        return Vec2(10.0 * std::cos(angle), 10.0 * std::sin(angle));
+    };
+    for (int k = 0; k < kChords; ++k) {
+        hz::model::ProjectedEdge chord;
+        chord.a = at(k);
+        chord.b = at(k + 1);
+        chord.sourceEdge = rim.child("chord", k);
+        view.edges.push_back(chord);
+    }
+    view.tolerances.push_back(frameOf(GeometricCharacteristic::Circularity, rim, {}));
+    view.datums.push_back({"A", rim});
+    const Vec2 centre = view.toSheet({0.0, 0.0});
+    double nearest = 1e9;
+    for (const auto& e : render(view)) {
+        const auto* line = dynamic_cast<const DraftLine*>(e.get());
+        if (line == nullptr) continue;
+        nearest =
+            std::min({nearest, line->start().distanceTo(centre), line->end().distanceTo(centre)});
+    }
+    EXPECT_NEAR(nearest, 20.0, 0.25) << "on the sheet, at 2:1";
+
+    // Half of one is no circle: its frame is on a chord of it.
+    view.edges.resize(kChords / 2);
+    view.datums.clear();
+    double fromHalf = 1e9;
+    for (const auto& e : render(view)) {
+        const auto* line = dynamic_cast<const DraftLine*>(e.get());
+        if (line == nullptr) continue;
+        fromHalf =
+            std::min({fromHalf, line->start().distanceTo(centre), line->end().distanceTo(centre)});
+    }
+    EXPECT_NEAR(fromHalf, 20.0, 0.25);
+}
+
 TEST(GeometricToleranceRendererTest, HoleFramesLeaveTheCircleOrHangUnderItsCallout) {
     // A hole's rim seen end-on, as a Hole feature names it: two pieces of a
     // circle of radius 5, each in chords.

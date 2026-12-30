@@ -1435,7 +1435,11 @@ std::shared_ptr<draft::DraftEntity> parseSpline(const std::vector<DxfPair>& grou
     if (!uniform && !badWeights) {
         if (auto own = draft::DraftSpline::onKnots(cps, weights, degree, knots)) return own;
     }
-    if (!uniform || badWeights) {
+    if (degree > draft::DraftSpline::kMaxDegree) {
+        ++im.notes.approximated[{"SPLINE", "of a degree above " +
+                                               std::to_string(draft::DraftSpline::kMaxDegree) +
+                                               ", drawn as a uniform cubic on its control points"}];
+    } else if (!uniform || badWeights) {
         ++im.notes.approximated[{"SPLINE",
                                  "its knots or weights make no curve, drawn as a uniform cubic on "
                                  "its control points"}];

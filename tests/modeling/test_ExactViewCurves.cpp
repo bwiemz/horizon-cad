@@ -21,6 +21,7 @@
 #include "horizon/drafting/DraftArc.h"
 #include "horizon/drafting/DraftCircle.h"
 #include "horizon/drafting/DraftLine.h"
+#include "horizon/drafting/DraftSpline.h"
 #include "horizon/geometry/curves/AnalyticCurves.h"
 #include "horizon/geometry/intersect/Intersect.h"
 #include "horizon/modeling/ExactBoolean.h"
@@ -376,6 +377,54 @@ TEST(ExactViewCurves, ARingFromItsSide) {
         const bool outer = curve.source.tag().find("/outline:1") != std::string::npos;
         EXPECT_NEAR(radius, outer ? 13.0 : 7.0, 1e-12);
         EXPECT_FALSE(curve.covered);
+    }
+}
+
+// A sheet knows an outline by its number, so one keeps its own when a cut takes another of its
+// face away: here a cylinder's, a ring's, and those of a wall raised on a spline.
+TEST(ExactViewCurves, AnOutlineKeepsItsNumberWhenAnotherIsCutOff) {
+    // The names of the outlines that a view shows, each by where its middle is in the view.
+    const auto outlinesOf = [](const SolidPtr& part, StandardView from) {
+        std::map<std::string, Vec2> places;
+        const Seen seen(part, from);
+        for (const ViewCurve& curve : seen.of(Kind::Silhouette)) {
+            const Vec3 at = middle(curve);
+            places[curve.source.tag()] = Vec2(at.x, at.y);
+        }
+        return places;
+    };
+    const SolidPtr cylinder = named(pin({0, 0, 0}, 50.0, 40.0));
+    const auto two = outlinesOf(cylinder, StandardView::Front);
+    ASSERT_EQ(two.size(), 2u);
+    const auto left = outlinesOf(
+        combined(cylinder, named(block({40, -60, -5}, {70, 60, 45})), BooleanType::Subtract),
+        StandardView::Front);
+    ASSERT_EQ(left.size(), 1u);
+    ASSERT_EQ(two.count(left.begin()->first), 1u) << left.begin()->first;
+    EXPECT_NEAR(two.at(left.begin()->first).x, -50.0, 1e-9);
+
+    const SolidPtr ring =
+        named(hz::model::exact::makeTorus(hz::boolean_cases::frameAt({0, 0, 0}), 30.0, 5.0));
+    const auto inner =
+        outlinesOf(combined(ring, named(pin({0, 0, -10}, 33.0, 20.0)), BooleanType::Intersect),
+                   StandardView::Top);
+    ASSERT_EQ(inner.size(), 1u);
+    EXPECT_NE(inner.begin()->first.find("/outline:2"), std::string::npos) << inner.begin()->first;
+
+    // A C open to the right: its back, its two tips and the bottom of its mouth.
+    const std::vector<Vec2> c = {{0, -20}, {25, -22}, {25, -10}, {8, -8},  {8, 8},
+                                 {25, 10}, {25, 22},  {0, 20},   {-12, 8}, {-12, -8}};
+    const SolidPtr wall = raised({std::make_shared<hz::draft::DraftSpline>(c, true)}, 10.0, "wall");
+    ASSERT_NE(wall, nullptr);
+    const auto four = outlinesOf(wall, StandardView::Front);
+    ASSERT_EQ(four.size(), 4u);
+    const auto three =
+        outlinesOf(combined(wall, named(block({15, -30, -5}, {40, 0, 15})), BooleanType::Subtract),
+                   StandardView::Front);
+    ASSERT_EQ(three.size(), 3u);
+    for (const auto& [name, place] : three) {
+        ASSERT_EQ(four.count(name), 1u) << name;
+        EXPECT_NEAR(four.at(name).x, place.x, 1e-6) << name;
     }
 }
 

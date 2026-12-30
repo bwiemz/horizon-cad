@@ -13,7 +13,8 @@ std::shared_ptr<DraftSpline> DraftSpline::onKnots(const std::vector<math::Vec2>&
                                                   const std::vector<double>& weights, int degree,
                                                   const std::vector<double>& knots) {
     const size_t count = controlPoints.size();
-    if (degree < 1 || count < static_cast<size_t>(degree) + 1) return nullptr;
+    if (degree < 1 || degree > kMaxDegree || count < static_cast<size_t>(degree) + 1)
+        return nullptr;
     const size_t order = static_cast<size_t>(degree) + 1;
     if (knots.size() != count + order) return nullptr;
     if (!weights.empty() && weights.size() != count) return nullptr;

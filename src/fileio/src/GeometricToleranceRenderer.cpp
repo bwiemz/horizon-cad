@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstddef>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -256,6 +257,53 @@ model::ProjectedEdge joined(const std::vector<const model::ProjectedEdge*>& line
     return whole;
 }
 
+/// Whether @p lines, none of them curved, run along @p whole, end to end of them all.
+bool isStraight(const std::vector<const model::ProjectedEdge*>& lines,
+                const model::ProjectedEdge& whole) {
+    const Vec2 along = whole.b - whole.a;
+    const double length = along.length();
+    if (!(length > 0.0)) return true;
+    const auto isBeside = [&](const Vec2& p) {
+        return std::abs(along.cross(p - whole.a)) <= 1e-3 * length * length;
+    };
+    return std::all_of(lines.begin(), lines.end(), [&](const model::ProjectedEdge* line) {
+        return isBeside(line->a) && isBeside(line->b);
+    });
+}
+
+/// The circle that @p lines are the chords of, as the rim of a hole in flat faces is; none where
+/// they are of no circle, or of too little of one.
+std::optional<Shape> circleOf(const std::vector<const model::ProjectedEdge*>& lines,
+                              const model::DrawingView& view) {
+    Vec2 centre;
+    double drawn = 0.0;
+    for (const model::ProjectedEdge* line : lines) {
+        centre = centre + line->a + line->b;
+        drawn += line->length();
+    }
+    const double count = 2.0 * static_cast<double>(lines.size());
+    centre = centre / count;
+    double radius = 0.0;
+    double least = std::numeric_limits<double>::max();
+    double most = 0.0;
+    for (const model::ProjectedEdge* line : lines) {
+        for (const Vec2& p : {line->a, line->b}) {
+            const double away = p.distanceTo(centre);
+            radius += away / count;
+            least = std::min(least, away);
+            most = std::max(most, away);
+        }
+    }
+    if (lines.size() < 3 || most - least > 0.05 * radius || drawn < 1.5 * math::kPi * radius) {
+        return std::nullopt;
+    }
+    Shape shape;
+    shape.circle = true;
+    shape.centre = view.toSheet(centre);
+    shape.radius = radius * view.scale;
+    return shape;
+}
+
 std::optional<Shape> shapeOf(const model::DrawingView& view, const std::string& key,
                              const Vec2& viewCentre) {
     const auto lines = sheet::linesOf(view, key);
@@ -263,7 +311,8 @@ std::optional<Shape> shapeOf(const model::DrawingView& view, const std::string& 
     Shape shape;
     if (std::all_of(lines.begin(), lines.end(), [](const auto* line) { return !line->curve; })) {
         shape.line = joined(lines);
-        return shape;
+        if (isStraight(lines, shape.line)) return shape;
+        if (auto circle = circleOf(lines, view)) return circle;
     }
     // A circle, or most of one.
     if (const auto round = lines.front()->round()) {

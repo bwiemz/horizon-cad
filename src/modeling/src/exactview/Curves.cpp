@@ -304,44 +304,94 @@ private:
         return span;
     }
 
-    /// The number of each of @p found, those of the face @p f, of which @p kept is left.
+    /// The number of each of @p found, those of the face @p f, of which @p kept is left: its place
+    /// among all that the surface has, however little of that is in the face. So an outline keeps
+    /// its number when a cut takes another of its face away, and what a sheet has on the one that
+    /// went is lost, and is said to be, where it would have moved to the one that is left.
     std::vector<int> numbered(std::size_t f, const geo::Outlines& found,
                               const std::vector<Kept>& kept) const {
-        struct Line {
-            bool round = false;
-            double angle = 0.0;    ///< of the way its longest part looks, from kCountFrom on
-            double longest = 0.0;  ///< in the parameter, as near as that is to a length
-            std::size_t line = 0;
+        const FaceDomain& face = part_.faces[f];
+        const geo::Surface& surface = *face.face->exactSurface;
+        const auto isAllOf = [](const geo::Interval& range, const geo::Interval& of) {
+            const double room = 1e-9 * (of.max - of.min);
+            return range.min <= of.min + room && range.max >= of.max - room;
         };
-        std::map<std::size_t, Line> lines;
-        for (const Kept& part : kept) {
-            Line& line = lines[part.line];
-            line.line = part.line;
-            const geo::Outline& outline = found.curves[part.line];
-            const double middle = 0.5 * (part.from + part.to);
-            const double length = (part.to - part.from) *
-                                  part.curve->derivatives(middleOf(part.from, part.to)).d1.length();
-            if (!(length > line.longest)) continue;
-            line.longest = length;
-            line.round = outline.closed && !(part.to - part.from < outline.t1 - outline.t0);
-            const Vec3 way = plane_.flatWay(
-                outward(*part_.faces[f].face,
-                        outline.at(*part_.faces[f].face->exactSurface, wrapped(outline, middle))));
-            line.angle = std::atan2(way.y, way.x) - kCountFrom;
-            if (line.angle < 0.0) line.angle += math::kTwoPi;
+        // Those of a typed surface are found whole, or are straight.
+        if (surface.kind() != geo::SurfaceKind::Nurbs ||
+            (isAllOf(face.box.u, surface.uRange()) && isAllOf(face.box.v, surface.vRange()))) {
+            return placesOf(f, found.curves);
         }
-        std::vector<Line> order;
-        order.reserve(lines.size());
-        for (const auto& [_, line] : lines) order.push_back(line);
-        std::stable_sort(order.begin(), order.end(), [](const Line& a, const Line& b) {
-            if (a.round != b.round) return b.round;
-            return a.round ? a.longest > b.longest : a.angle < b.angle;
-        });
+        const geo::Outlines whole = geo::outlinesOf(surface, {surface.uRange(), surface.vRange()},
+                                                    plane_.toViewer, tolerance_);
+        const std::vector<int> places = placesOf(f, whole.curves);
         std::vector<int> numbers(found.curves.size(), 0);
-        for (std::size_t i = 0; i < order.size(); ++i) {
-            numbers[order[i].line] = static_cast<int>(i) + 1;
+        int next = static_cast<int>(places.size());
+        for (const Kept& part : kept) {
+            if (numbers[part.line] != 0) continue;
+            const Vec3 middle = part.curve->evaluate(middleOf(part.from, part.to));
+            double nearest = 10.0 * tolerance_.linear;
+            for (std::size_t k = 0; k < whole.curves.size(); ++k) {
+                const geo::Outline& other = whole.curves[k];
+                const double away = nearestOn(*other.curve, other.t0, other.t1, middle).distance;
+                if (!(away < nearest)) continue;
+                nearest = away;
+                numbers[part.line] = places[k];
+            }
+            if (numbers[part.line] == 0) numbers[part.line] = ++next;
         }
         return numbers;
+    }
+
+    /// The place of each of @p outlines, of the surface of the face @p f, from 1 on: by the way
+    /// the surface looks at its middle, and those that close last, the longest first.
+    std::vector<int> placesOf(std::size_t f, const std::vector<geo::Outline>& outlines) const {
+        struct Line {
+            bool closed = false;
+            double by = 0.0;  ///< the angle of the way, from kCountFrom on, or less its length
+            std::size_t line = 0;
+        };
+        const topo::Face& face = *part_.faces[f].face;
+        std::vector<Line> order;
+        order.reserve(outlines.size());
+        for (std::size_t k = 0; k < outlines.size(); ++k) {
+            const geo::Outline& outline = outlines[k];
+            Line line{outline.closed, 0.0, k};
+            if (outline.closed) {
+                // In the parameter, as near as that is to a length.
+                const double speed =
+                    outline.curve->derivatives(middleOf(outline.t0, outline.t1)).d1.length();
+                line.by = -(outline.t1 - outline.t0) * speed;
+            } else {
+                const double middle = 0.5 * (outline.t0 + outline.t1);
+                const Vec3 way =
+                    plane_.flatWay(outward(face, outline.at(*face.exactSurface, middle)));
+                line.by = std::atan2(way.y, way.x) - kCountFrom;
+                if (line.by < 0.0) line.by += math::kTwoPi;
+            }
+            order.push_back(line);
+        }
+        std::sort(order.begin(), order.end(), [](const Line& a, const Line& b) {
+            if (a.closed != b.closed) return b.closed;
+            return a.by < b.by;
+        });
+        // Those that rounding alone tells apart, by their places in the surface's own list.
+        for (std::size_t i = 0; i < order.size();) {
+            std::size_t end = i + 1;
+            while (end < order.size() && order[end].closed == order[i].closed &&
+                   order[end].by - order[end - 1].by <=
+                       1e-9 * std::max(1.0, std::abs(order[i].by))) {
+                ++end;
+            }
+            std::sort(order.begin() + static_cast<std::ptrdiff_t>(i),
+                      order.begin() + static_cast<std::ptrdiff_t>(end),
+                      [](const Line& a, const Line& b) { return a.line < b.line; });
+            i = end;
+        }
+        std::vector<int> places(outlines.size(), 0);
+        for (std::size_t i = 0; i < order.size(); ++i) {
+            places[order[i].line] = static_cast<int>(i) + 1;
+        }
+        return places;
     }
 
     static double wrapped(const geo::Outline& outline, double t) {

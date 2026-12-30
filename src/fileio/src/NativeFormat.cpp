@@ -1314,7 +1314,8 @@ static std::shared_ptr<draft::DraftEntity> deserializeEntity(
         std::vector<double> weights;
         if (obj.contains("weights")) weights = obj.at("weights").get<std::vector<double>>();
         if (obj.contains("knots")) {
-            const auto degree = static_cast<int>(intField(obj, "degree", 3, 1, 1000));
+            const auto degree =
+                static_cast<int>(intField(obj, "degree", 3, 1, draft::DraftSpline::kMaxDegree));
             entity = draft::DraftSpline::onKnots(controlPoints, weights, degree,
                                                  obj.at("knots").get<std::vector<double>>());
             if (!entity) throw std::runtime_error("its knots do not make a curve");

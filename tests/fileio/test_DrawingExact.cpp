@@ -867,6 +867,40 @@ TEST(DrawingExact, ADimensionOnAnOutlineFollowsTheScaleAndTheSize) {
               outline);
 }
 
+// A length and a datum on a cylinder's right outline are lost, and said to be, once a cut takes
+// that side off. They had moved to the left one, which had taken its number: 25 where it said 40.
+TEST(DrawingExact, WhatIsOnAnOutlineThatIsCutOffDoesNotMoveToAnother) {
+    const TempFolder folder("cut_off");
+    const std::string path = folder.file("cylinder.hzpart");
+    Document part;
+    part.featureTree().addFeature(cylinder());
+    const auto cut = [&part](const char* id, const Vec3& corner, const Vec3& size) {
+        auto box = PrimitiveFeature::makeBox(size.x, size.y, size.z);
+        box->restoreFeatureID(id);
+        EXPECT_TRUE(box->setVector("basePoint", corner));
+        box->setOperation(hz::doc::BodyOperation::Cut);
+        part.featureTree().addFeature(std::move(box));
+    };
+    cut("cut_left", {-60, -60, 25}, {30, 120, 30});
+    savePart(path, part);
+    const Drawing plain = loadSheet(folder, path, standardSheet(1.0));
+    const std::string right = outlineAt(viewOf(plain, StandardView::Front), 50.0);
+    const std::string left = outlineAt(viewOf(plain, StandardView::Front), -50.0);
+    DrawingDocumentSpec spec;
+    spec.views = DrawingDocumentIO::viewsOf(plain);
+    spec.views[0].dimensions = {lengthOn(right)};
+    spec.views[0].datums = {{right, "A"}};
+    EXPECT_EQ(notDrawnOn(folder, path, spec), std::vector<std::string>{});
+    EXPECT_EQ(dimensionTexts(loadSheet(folder, path, spec), 3), std::vector<std::string>{"40.000"});
+
+    cut("cut_right", {40, -60, -5}, {30, 120, 60});
+    savePart(path, part);
+    const Drawing drawing = loadSheet(folder, path, spec);
+    EXPECT_EQ(outlineAt(viewOf(drawing, StandardView::Front), -50.0), left);
+    EXPECT_TRUE(dimensionTexts(drawing, 3).empty());
+    EXPECT_EQ(notDrawnOn(folder, path, spec).size(), 2u);
+}
+
 // An outline that the view does not show any more is said with its face: a ball has one round it, a
 // cylinder two up its sides. A length is only of a straight one, and a radius of a round one.
 TEST(DrawingExact, AnOutlineIsMeasuredAsWhatItIs) {

@@ -1038,6 +1038,33 @@ TEST(DxfFidelityTest, ASplineKeepsItsKnots) {
     EXPECT_TRUE(contains(back.report.approximated, "1 SPLINE entity: its knots or weights"));
 }
 
+// A point on a curve takes as long as the square of its degree, and a file can ask for any: a
+// SPLINE of degree 300 in 68 KB took half a minute to plot.
+TEST(DxfFidelityTest, ASplineOfAnAbsurdDegreeIsReportedNotEvaluated) {
+    const auto spline = [](int degree) {
+        const int points = degree + 1;
+        std::string text = "0\nSPLINE\n8\n0\n70\n8\n71\n" + std::to_string(degree) + "\n72\n" +
+                           std::to_string(2 * points) + "\n73\n" + std::to_string(points) +
+                           "\n74\n0\n";
+        for (int i = 0; i < 2 * points; ++i) text += i < points ? "40\n0\n" : "40\n1\n";
+        for (int i = 0; i < points; ++i) {
+            text += "10\n" + std::to_string(i) + "\n20\n" + std::to_string(i % 2) + "\n30\n0\n";
+        }
+        return dxf(text);
+    };
+    Loaded high(spline(hz::draft::DraftSpline::kMaxDegree));
+    ASSERT_TRUE(high.ok) << high.error;
+    ASSERT_EQ(high.all<hz::draft::DraftSpline>().size(), 1u);
+    EXPECT_EQ(high.all<hz::draft::DraftSpline>()[0]->degree(), hz::draft::DraftSpline::kMaxDegree);
+    EXPECT_TRUE(high.report.approximated.empty());
+
+    Loaded absurd(spline(hz::draft::DraftSpline::kMaxDegree + 1));
+    ASSERT_TRUE(absurd.ok) << absurd.error;
+    ASSERT_EQ(absurd.all<hz::draft::DraftSpline>().size(), 1u);
+    EXPECT_FALSE(absurd.all<hz::draft::DraftSpline>()[0]->hasKnots());
+    EXPECT_TRUE(contains(absurd.report.approximated, "1 SPLINE entity: of a degree above 25"));
+}
+
 // AutoCAD keeps a spline drawn through points by those points alone, and
 // LibreDWG writes it so, with no control points: it came in as nothing.
 TEST(DxfFidelityTest, ASplineGivenByThePointsItRunsThroughRunsThroughThem) {

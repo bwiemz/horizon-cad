@@ -9,6 +9,7 @@
 #include "horizon/drafting/DraftCircle.h"
 #include "horizon/drafting/DraftEllipse.h"
 #include "horizon/drafting/DraftLine.h"
+#include "horizon/drafting/DraftPolyline.h"
 #include "horizon/drafting/DraftSpline.h"
 #include "horizon/geometry/curves/AnalyticCurves.h"
 #include "horizon/geometry/curves/NurbsCurve.h"
@@ -71,6 +72,18 @@ std::shared_ptr<draft::DraftEntity> draftedEllipse(const geo::EllipseCurve& elli
     return drawn;
 }
 
+/// Short lines along @p curve, which no drawn spline can be: one of a very high degree, or in two
+/// pieces that meet.
+std::shared_ptr<draft::DraftEntity> draftedInLines(const geo::NurbsCurve& curve) {
+    double size = 0.0;
+    for (const Vec3& p : curve.controlPoints()) {
+        size = std::max(size, (p - curve.controlPoints().front()).length());
+    }
+    std::vector<Vec2> points;
+    for (const Vec3& p : curve.tessellate(1e-5 * size)) points.push_back(flatOf(p));
+    return points.size() < 2 ? nullptr : std::make_shared<draft::DraftPolyline>(points, false);
+}
+
 std::shared_ptr<draft::DraftEntity> draftedSpline(const geo::NurbsCurve& curve) {
     std::vector<Vec2> points;
     points.reserve(curve.controlPoints().size());
@@ -78,8 +91,10 @@ std::shared_ptr<draft::DraftEntity> draftedSpline(const geo::NurbsCurve& curve) 
     const std::vector<double>& weights = curve.weights();
     const bool isRational =
         std::any_of(weights.begin(), weights.end(), [&](double w) { return w != weights.front(); });
-    return draft::DraftSpline::onKnots(points, isRational ? weights : std::vector<double>{},
-                                       curve.degree(), curve.knots());
+    auto made = draft::DraftSpline::onKnots(points, isRational ? weights : std::vector<double>{},
+                                            curve.degree(), curve.knots());
+    if (made) return made;
+    return draftedInLines(curve);
 }
 
 }  // namespace

@@ -23,12 +23,16 @@ namespace hz::draft {
 /// previous non-weighted evaluation.
 class DraftSpline : public DraftEntity {
 public:
+    /// The highest degree of a curve here, as in other CAD kernels: a point on one takes as long
+    /// as the square of it, and a small file could ask for a degree of thousands.
+    static constexpr int kMaxDegree = 25;
+
     explicit DraftSpline(const std::vector<math::Vec2>& controlPoints, bool closed = false);
 
     /// The B-spline of @p degree on @p knots (a knot for each control point and degree + 1 more,
     /// none less than the one before), running from knots[degree] to knots[number of points];
     /// @p weights, one above 0 for each point, or none. Null where these are not a curve in one
-    /// piece.
+    /// piece, or the degree is above kMaxDegree.
     static std::shared_ptr<DraftSpline> onKnots(const std::vector<math::Vec2>& controlPoints,
                                                 const std::vector<double>& weights, int degree,
                                                 const std::vector<double>& knots);
