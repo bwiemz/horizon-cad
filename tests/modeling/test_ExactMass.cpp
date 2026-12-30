@@ -1426,6 +1426,48 @@ TEST(ExactMass, FarFromTheOriginItMeasuresTheSame) {
     EXPECT_GT(fitted, 20);
 }
 
+// What is integrated along a flat face's straight side is a polynomial of degree 4, so three points
+// of it are enough: a solid of flat faces is measured to rounding, however it is turned, and for a
+// quarter of the work (an import in flat faces may have twenty thousand).
+TEST(ExactMass, FlatFacesWithStraightSidesTakeThreePointsASide) {
+    std::mt19937 rng(118);
+    for (int turn = 0; turn < 20; ++turn) {
+        SCOPED_TRACE(turn);
+        const geo::Frame base =
+            geo::Frame::fromAxis(Vec3(3, -7, 11), hz::boolean_cases::randomDirection(rng),
+                                 hz::boolean_cases::randomDirection(rng));
+        // A block, and the same with a slot through it: its ends have holes in them.
+        const auto block = hz::model::exact::makeBox(base, 5.0, 3.0, 2.0);
+        geo::Frame inside = base;
+        inside.origin = base.origin + base.x * 1.0 + base.y * 0.5 - base.z * 1.0;
+        const auto tool = hz::model::exact::makeBox(inside, 2.0, 1.5, 4.0);
+        const auto slotted =
+            hz::model::exact::combine(*block, *tool, hz::model::BooleanType::Subtract);
+        ASSERT_EQ(slotted.bodies.size(), 1u) << slotted.reason;
+        const struct {
+            const topo::Solid& solid;
+            double volume;
+            double area;
+            Vec3 centre;  // along the frame's axes
+            std::size_t sides;
+        } cases[] = {
+            {*block, 30.0, 62.0, Vec3(2.5, 1.5, 1.0), 24},
+            {*slotted.bodies.front(), 24.0, 62.0 - 6.0 + 14.0,
+             Vec3((30.0 * 2.5 - 6.0 * 2.0) / 24.0, (30.0 * 1.5 - 6.0 * 1.25) / 24.0, 1.0), 48}};
+        for (const auto& c : cases) {
+            const auto measured = hz::model::detail::measureExact(c.solid, nullptr, nullptr);
+            ASSERT_TRUE(measured.properties.valid) << measured.properties.problem;
+            expectRelative(measured.properties.volume, c.volume, 1e-13, "volume");
+            expectRelative(measured.properties.surfaceArea, c.area, 1e-13, "area");
+            const Vec3 centre =
+                base.origin + base.x * c.centre.x + base.y * c.centre.y + base.z * c.centre.z;
+            EXPECT_LT((measured.properties.centerOfMass - centre).length(), 1e-13 * 20.0);
+            EXPECT_LT(measured.estimatedError, 1e-12);
+            EXPECT_LE(measured.evaluations, 12 * c.sides);
+        }
+    }
+}
+
 // A solid's integrals are refined with so much work and no more, whatever its faces would take
 // between them: past it the estimate is what was come to, and says so.
 TEST(ExactMass, StopsAtItsCeiling) {

@@ -1771,8 +1771,60 @@ private:
         return true;
     }
 
+    /// Whether what is integrated along @p s is a polynomial of degree 4: across a plane it is one
+    /// of 3, and @p s is a straight line.
+    bool isStraight(const Stretch& s) const {
+        return face_.exactSurface->kind() == geo::SurfaceKind::Plane && s.edge == nullptr &&
+               (s.curve == nullptr || dynamic_cast<const geo::Line2D*>(s.curve) != nullptr);
+    }
+
+    /// The integral over span @p s of a plane's straight side (isStraight), by the 3-point Gauss
+    /// rule: exact, but for rounding.
+    bool measureStraight(Span& s) {
+        const Stretch& stretch = stretches_[s.stretch];
+        const GaussRule& rule = gaussRule(3);
+        const double half = 0.5 * (s.t1 - s.t0);
+        const double centre = 0.5 * (s.t0 + s.t1);
+        Terms sum{};
+        Terms absolute{};
+        for (std::size_t i = 0; i < rule.nodes.size(); ++i) {
+            Vec2 uv;
+            Vec2 d;
+            if (!at(stretch, centre + half * rule.nodes[i], uv, d)) return false;
+            const double multiplier = alongV_ ? -d.x : d.y;
+            if (!finite(uv) || !std::isfinite(multiplier)) {
+                why_ = notFiniteAt(uv);
+                return false;
+            }
+            if (multiplier == 0.0) continue;
+            Terms g{};
+            Terms off{};
+            if (!inner(uv, stretch.reference, g, off)) return false;
+            for (std::size_t k = 0; k < kTerms; ++k) {
+                const double f = rule.weights[i] * g[k] * multiplier;
+                sum[k] += f;
+                absolute[k] += std::fabs(f);
+            }
+        }
+        const double width = std::fabs(half);
+        s.worst = 0.0;
+        for (std::size_t k = 0; k < kTerms; ++k) {
+            s.value[k] = sum[k] * half;
+            s.magnitude[k] = absolute[k] * width;
+            s.rounding[k] = grain_ * absolute[kArea] * width;
+            s.error[k] = std::max(kLeastError * s.magnitude[k], s.rounding[k]);
+            if (isAsked(k)) s.worst = std::max(s.worst, s.error[k] - s.rounding[k]);
+        }
+        if (!std::isfinite(s.worst)) {
+            why_ = "its integral is not finite";
+            return false;
+        }
+        return true;
+    }
+
     /// The 15-point Gauss–Kronrod estimate of span @p s, with QUADPACK's error estimate.
     bool measure(Span& s) {
+        if (isStraight(stretches_[s.stretch])) return measureStraight(s);
         if (coarse_) return measureCoarse(s);
         const Stretch& stretch = stretches_[s.stretch];
         const double half = 0.5 * (s.t1 - s.t0);

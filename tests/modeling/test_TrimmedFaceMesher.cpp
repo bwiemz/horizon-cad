@@ -1179,6 +1179,43 @@ TEST(TrimmedFaceMesher, NeighbouringTrianglesTurnByNoMoreThanTheAngle) {
     }
 }
 
+// A flat face of three straight sides is one triangle of its own three corners, wound and turned
+// outward whichever way the face looks along its plane.
+TEST(TrimmedFaceMesher, AFlatTriangleIsOneTriangle) {
+    const geo::Frame frame = geo::Frame::fromAxis({3, -2, 7}, {1, 2, 3});
+    const auto plane = std::make_shared<geo::Plane>(frame);
+    for (const bool reversed : {false, true}) {
+        SCOPED_TRACE(reversed ? "reversed" : "along its plane");
+        // Its loop runs counter-clockwise seen from outside.
+        const auto body =
+            reversed
+                ? makeOpenFace(
+                      plane,
+                      {{{line({0, 0}, {0, 1})}, {line({0, 1}, {1, 0})}, {line({1, 0}, {0, 0})}}})
+                : makeTriangleFace(plane);
+        body->faces().front().reversed = reversed;
+        const auto meshes = TrimmedFaceMesher::meshSolid(*body, MeshOptions{});
+        ASSERT_EQ(meshes.size(), 1u);
+        const FaceMesh& mesh = meshes[0];
+        EXPECT_EQ(mesh.problem, "");
+        ASSERT_EQ(mesh.triangles.size(), 1u);
+        ASSERT_EQ(mesh.points.size(), 3u);
+        ASSERT_EQ(mesh.normals.size(), 3u);
+        const Vec3 out = plane->normal(0.0, 0.0) * (reversed ? -1.0 : 1.0);
+        for (const Vec2& at : {Vec2(0, 0), Vec2(1, 0), Vec2(0, 1)}) {
+            const Vec3 corner = plane->evaluate(at.x, at.y);
+            EXPECT_EQ(std::count_if(mesh.points.begin(), mesh.points.end(),
+                                    [&](const Vec3& p) { return (p - corner).length() < 1e-12; }),
+                      1);
+        }
+        for (const Vec3& n : mesh.normals) EXPECT_LT((n - out).length(), 1e-12);
+        const auto& tri = mesh.triangles[0];
+        const Vec3 across = (mesh.points[tri[1]] - mesh.points[tri[0]])
+                                .cross(mesh.points[tri[2]] - mesh.points[tri[0]]);
+        EXPECT_NEAR(across.dot(out), 1.0, 1e-12) << "wound outward, half a unit square";
+    }
+}
+
 TEST(TrimmedFaceMesher, AFeatureOnlyATrianglesCentroidSeesIsFound) {
     // A bump 0.4 across at the centroid of a triangle 10 a side: its sides and their midpoints
     // are flat, so only the centroid shows the face is not.

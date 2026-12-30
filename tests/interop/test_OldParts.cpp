@@ -177,8 +177,9 @@ TEST(OldPartFile, ABodyKeptAsItWasIsTheFilesUntouchedByTheExactPass) {
 
         const auto start = std::chrono::steady_clock::now();
         ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
-        // 0.42 s in Debug; the faceting's own seam gone wrong took 13.5 s, and 90 s on macOS.
-        expectWithin(secondsSince(start), 5.0, "built in moments (0.42 s, Debug)");
+        // 1.7 s in Debug, its 12,000 flat faces meshed, measured and checked as any exact ones are;
+        // the faceting's own seam gone wrong took 13.5 s, and 90 s on macOS.
+        expectWithin(secondsSince(start), 5.0, "built in moments (1.7 s, Debug)");
         EXPECT_EQ(part.failedFeatureIndex(), -1) << part.lastBuildMessage();
         ASSERT_NE(part.solid(), nullptr);
         EXPECT_GE(part.solid()->faceCount(), kFewestFaces);
