@@ -480,6 +480,14 @@ TEST(ChangingFillet, AnEdgeGivenTwiceIsRefused) {
               "it");
 }
 
+TEST(ChangingFillet, RadiiGivenTwiceForAnEdgeAreRefused) {
+    // Not the one of them left out: both are sizes of the fillet, to be edited.
+    const auto part = boxPart();
+    addFillet(*part, {from(*part, kTopRight, kFront, {{0, 1}, {1, 2}}),
+                      from(*part, kTopRight, kFront, {{0, 3}, {1, 1}})});
+    EXPECT_EQ(refusalOf(*part), "the edge a/edge:right|top has radii along it given twice");
+}
+
 TEST(ChangingFillet, RadiiThatAreNoneAreRefused) {
     const std::string whole =
         "a radius that changes is to be given from where the edge starts, at 0, to where it ends, "

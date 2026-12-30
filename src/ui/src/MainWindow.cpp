@@ -4375,6 +4375,13 @@ void MainWindow::onFeatureDoubleClicked(int featureIndex) {
             changedVectors.erase(name);
         }
     }
+    // A number given in a field that shows no expression (a count, a choice, a plain number)
+    // replaces the one it had: else the next build would work that out again over the number.
+    for (const auto& [name, value] : changed) {
+        if (!fields.at(name).expression && !expressionOf(name).empty()) {
+            changedExpressions[name] = "";
+        }
+    }
     if (!refused.isEmpty()) {
         statusBar()->showMessage(
             tr("%1 cannot use the value given for: %2")

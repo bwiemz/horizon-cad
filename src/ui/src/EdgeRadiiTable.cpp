@@ -9,6 +9,7 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <iterator>
 #include <utility>
@@ -27,6 +28,8 @@ enum Column { kWhere = 0, kPlace = 1, kRadius = 2, kButton = 3, kColumns = 4 };
 
 constexpr double kLeast = 0.001;  ///< a radius, and how far a place is from an end
 constexpr double kMost = 1e6;
+constexpr int kPlaceDecimals = 3;          ///< a place's, as shown
+constexpr double kPlacesPerEdge = 1000.0;  ///< as many as they tell apart
 
 }  // namespace
 
@@ -109,6 +112,8 @@ void EdgeRadiiTable::addBetween(Edge& edge) {
             at = (places[i] + places[i + 1]) / 2;
         }
     }
+    // To the places its field shows, and the radius there: what is made is what is shown.
+    at = std::round(at * kPlacesPerEdge) / kPlacesPerEdge;
     edge.between.push_back({at, radiusAt(edge, at)});
 }
 
@@ -166,7 +171,7 @@ void EdgeRadiiTable::addStep(int index, std::size_t step) {
     place->setObjectName(name + QStringLiteral("Place"));
     place->setAccessibleName(tr("Place on the way, from 0 to 1"));
     place->setAccessibleDescription(edge.text);
-    place->setDecimals(3);
+    place->setDecimals(kPlaceDecimals);
     place->setSingleStep(0.05);
     place->setRange(kLeast, 1.0 - kLeast);
     place->setValue(stopOf().at);

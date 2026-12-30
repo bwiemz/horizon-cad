@@ -348,6 +348,37 @@ TEST(SolidCommandsTest, AFilletsRadiusMayChangeAlongItsEdges) {
     EXPECT_NEAR(partVolume(doc) - before, lostTo(1, 3, 6) - lostTo(1, 2, 6), 1e-3);
 }
 
+// What a new place on the way is given is what its fields show, to their last decimal.
+TEST(SolidCommandsTest, ARadiusOnTheWayIsWhereTheFormSaysItIs) {
+    PartWindow w;
+    hz::doc::Document& doc = *w.activeDocument();
+    box(w);
+    double place = 0.0;
+    double radius = 0.0;
+    FormFiller filler(
+        QStringLiteral("Fillet"),
+        FormAnswers()
+            .check(QStringLiteral("edges"), {QStringLiteral("(0, 0, 0) – (0, 0, 10)"),
+                                             QStringLiteral("(0, 0, 10) – (0, 0, 0)")})
+            .then([&](QDialog& form) {
+                click(form, "changes");
+                spinNamed(form, "radius1Stop").setValue(2.0);
+                click(form, "radius1Add");
+                spinNamed(form, "radius1Step1Place").setValue(0.333);
+                click(form, "radius1Add");  // half-way to the end, 0.6665, to three decimals
+                place = spinNamed(form, "radius1Step2Place").value();
+                radius = spinNamed(form, "radius1Step2").value();
+            }));
+    action(w, "action_fillet-3d")->trigger();
+    ASSERT_TRUE(filler.seen());
+    settle(w);
+    ASSERT_EQ(doc.featureTree().featureCount(), 2u)
+        << w.statusBar()->currentMessage().toStdString();
+    const auto kept = doc.featureTree().feature(1)->parameters();
+    EXPECT_DOUBLE_EQ(kept.at("radius1Step2Place"), place);
+    EXPECT_NEAR(kept.at("radius1Step2"), radius, 1e-9);
+}
+
 TEST(SolidCommandsTest, AnEdgeThatIsARingHasOneRadiusWhereItCloses) {
     PartWindow w;
     hz::doc::Document& doc = *w.activeDocument();

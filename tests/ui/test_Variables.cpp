@@ -24,14 +24,19 @@
 #include "horizon/document/Document.h"
 #include "horizon/document/FeatureTree.h"
 #include "horizon/document/ModelCommands.h"
+#include "horizon/document/ParameterRegistry.h"
 #include "horizon/document/UndoStack.h"
+#include "horizon/math/Vec3.h"
 #include "horizon/modeling/MassProperties.h"
+#include "horizon/topology/Solid.h"
+#include "horizon/topology/TopologyID.h"
 #include "horizon/ui/ConfigurationsDialog.h"
 #include "horizon/ui/FeatureTreePanel.h"
 #include "horizon/ui/MainWindow.h"
 #include "horizon/ui/QuantitySpinBox.h"
 #include "horizon/ui/VariablesDialog.h"
 
+using hz::math::Vec3;
 using hz::test::FormAnswers;
 using hz::test::FormFiller;
 using hz::test::PartWindow;
@@ -245,6 +250,65 @@ TEST(VariablesDialogTest, AFeaturesSizeIsAnExpressionOfAVariable) {
     doc.undoStack().undo();  // the variable
     doc.undoStack().undo();  // the edit
     EXPECT_TRUE(box->parameterExpressions().empty());
+}
+
+// A number typed over an expression replaces it, whatever the field is of: a place along a
+// fillet's edge and a number of copies went back to the expression's in the build that followed.
+TEST(VariablesDialogTest, ANumberTypedOverAnExpressionStays) {
+    PartWindow w;
+    hz::doc::Document& doc = *w.activeDocument();
+    doc.parameterRegistry().setDefinitions({{"n", "3"}, {"place", "0.25"}});
+    doc.featureTree().addFeature(hz::doc::PrimitiveFeature::makeBox(20, 20, 10));
+    ASSERT_TRUE(doc.rebuildModel());
+    const std::string edge = doc.solid()->edges().front().topoId.tag();
+    auto radii = hz::doc::EdgeRadii::along(*doc.solid(), edge, {{0, 1}, {0.5, 2}, {1, 1}});
+    ASSERT_TRUE(radii.has_value());
+    auto fillet = std::make_unique<hz::doc::FilletFeature>(std::vector<hz::topo::TopologyID>{}, 1.0,
+                                                           std::vector<hz::doc::EdgeRadii>{*radii});
+    fillet->setParameterExpression("radius1Step1Place", "place");
+    doc.featureTree().addFeature(std::move(fillet));
+    auto pattern = hz::doc::PatternFeature::makeLinear(Vec3(1, 0, 0), 30.0, 2);
+    pattern->setParameterExpression("count", "n");
+    doc.undoStack().push(
+        std::make_unique<hz::doc::AddFeatureCommand>(doc, std::move(pattern), nullptr));
+    trigger(w, "action_undo");  // the window lists the features after an undo, and a redo
+    trigger(w, "action_redo");
+    ASSERT_TRUE(doc.rebuildModel()) << doc.lastBuildMessage();
+    const auto valueOf = [&doc](size_t feature, const char* name) {
+        return doc.featureTree().feature(feature)->parameters().at(name);
+    };
+    ASSERT_DOUBLE_EQ(valueOf(1, "radius1Step1Place"), 0.25);
+    ASSERT_DOUBLE_EQ(valueOf(2, "count"), 3.0);
+
+    const auto edit = [&w](int row, const QString& title, FormAnswers answers) {
+        FormFiller filler(title, std::move(answers));
+        auto* panel = w.findChild<hz::ui::FeatureTreePanel*>();
+        auto* tree = panel->findChild<QTreeWidget*>();
+        tree->setCurrentItem(tree->topLevelItem(row));
+        panel->findChild<QAction*>(QStringLiteral("editFeature"))->trigger();
+        EXPECT_TRUE(filler.seen());
+    };
+    const QString place = QStringLiteral("radius1Step1Place");
+    const QString patterned =
+        QStringLiteral("Edit ") + QString::fromStdString(doc.featureTree().feature(2)->name());
+    edit(1, QStringLiteral("Edit Fillet"), FormAnswers().number(place, 0.75));
+    edit(2, patterned, FormAnswers().number(QStringLiteral("count"), 4));
+    ASSERT_TRUE(doc.rebuildModel()) << doc.lastBuildMessage();
+    EXPECT_DOUBLE_EQ(valueOf(1, "radius1Step1Place"), 0.75);
+    EXPECT_DOUBLE_EQ(valueOf(2, "count"), 4.0);
+    EXPECT_TRUE(doc.featureTree().feature(1)->parameterExpressions().empty());
+    EXPECT_TRUE(doc.featureTree().feature(2)->parameterExpressions().empty());
+
+    // Leaving a number as it is leaves its expression.
+    doc.undoStack().undo();
+    doc.undoStack().undo();
+    EXPECT_EQ(doc.featureTree().feature(1)->parameterExpressions().at("radius1Step1Place"),
+              "place");
+    edit(1, QStringLiteral("Edit Fillet"),
+         FormAnswers().number(QStringLiteral("radius1Start"), 1.5));
+    EXPECT_DOUBLE_EQ(valueOf(1, "radius1Start"), 1.5);
+    EXPECT_EQ(doc.featureTree().feature(1)->parameterExpressions().at("radius1Step1Place"),
+              "place");
 }
 
 namespace {

@@ -979,6 +979,9 @@ std::optional<FilletFeature::Rounded> FilletFeature::changingIn(const BuiltPart&
             return refuse("the edge " + edge.topoId.tag() +
                           " is chosen twice, once with a radius that changes along it");
         }
+        if (rounded.count(edge.topoId.tag()) != 0) {
+            return refuse("the edge " + edge.topoId.tag() + " has radii along it given twice");
+        }
         const auto onward = model::runsThatWay(bodies, edge, each.way);
         if (!onward) {
             return refuse(

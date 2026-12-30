@@ -29,6 +29,9 @@ work, not "post-1.0".
 - **Scripts can round edges.** `doc.edges()` lists the edges of the solid, each
   with its name, ends, middle and length, and `doc.add_fillet()` rounds those it
   is given, with one radius, one for each, or radii along them.
+- **A number typed over an expression stays.** A count, a sheet's K-factor or a
+  place along a fillet's edge that a variable gave went back to the variable's
+  value at the next rebuild after it was edited in the Edit form.
 - **Parts rebuild several times faster.** Each feature used to make its body
   twice, once exactly and once in flat facets, and the facets are gone. A plate
   with 400 holes in its sketch rebuilds in 0.03 s, where it took 0.6 s, and with a
