@@ -34,6 +34,13 @@ again or keep yours.
 What could not be read exactly is listed afterwards, in "Not Everything Was
 Read".
 
+A STEP body with a face that cannot be read exactly comes in with flat faces
+throughout, about as fine as the part is drawn, and the list says which face it
+was and why. You can work on it as on any other body. What you measure, draw
+and export of it are its flat faces, and while it is in the part the status bar
+says "Imported in flat faces". A flat across a round hole stands a little inside
+it, so an interference check may report a pin that fits the hole.
+
 ## DWG files
 
 Horizon CAD reads DWG files, saved by any AutoCAD from 2000 to today (the

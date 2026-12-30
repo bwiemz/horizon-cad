@@ -22,24 +22,16 @@ std::vector<ComponentInterference> clashesAt(const MotionInput& input,
                                              const std::atomic<bool>* cancelled) {
     std::vector<std::unique_ptr<topo::Solid>> placed;
     std::vector<uint64_t> ids;
-    std::vector<std::pair<const topo::Solid*, math::Mat4>> facets;
-    for (std::size_t k = 0; k < input.solids.size(); ++k) {
-        const auto& [id, solid] = input.solids[k];
+    for (const auto& [id, solid] : input.solids) {
         const auto where = at.find(id);
         if (where == at.end()) continue;
         placed.push_back(model::Pattern::transformed(*solid, where->second));
         ids.push_back(id);
-        facets.emplace_back(k < input.facets.size() ? input.facets[k].get() : nullptr,
-                            where->second);
     }
     std::vector<const topo::Solid*> solids;
     solids.reserve(placed.size());
     for (const auto& s : placed) solids.push_back(s.get());
-    return interferingComponents(
-        solids, ids, cancelled, [&facets](std::size_t k) -> std::unique_ptr<topo::Solid> {
-            const auto& [solid, where] = facets[k];
-            return solid == nullptr ? nullptr : model::Pattern::transformed(*solid, where);
-        });
+    return interferingComponents(solids, ids, cancelled);
 }
 
 }  // namespace
@@ -78,8 +70,6 @@ std::optional<MotionInput> prepareMotion(AssemblyDocument& assembly, DocumentMan
     input.mates = std::move(*gathered);
     input.driver = driverIndex;
     input.driverType = driverType;
-    std::vector<std::pair<const topo::Solid*, math::Mat4>> facets;
-    bool anyFaceted = false;
     for (const auto& comp : assembly.components()) {
         if (comp.isPatternInstance()) {
             if (const ComponentPattern* pattern = assembly.pattern(comp.patternId)) {
@@ -94,13 +84,7 @@ std::optional<MotionInput> prepareMotion(AssemblyDocument& assembly, DocumentMan
         // rebuilt while the study runs on a worker.
         for (const ComponentInstance::Placed& part : parts) {
             input.solids.emplace_back(comp.id, model::Pattern::transformed(*part.solid, part.at));
-            facets.emplace_back(part.facets(), part.at);
-            anyFaceted = anyFaceted || !topo::hasExactFaces(*part.solid);
         }
-    }
-    for (const auto& [solid, at] : facets) {
-        input.facets.push_back(
-            anyFaceted && solid != nullptr ? model::Pattern::transformed(*solid, at) : nullptr);
     }
     return input;
 }

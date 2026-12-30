@@ -11,6 +11,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "horizon/document/Document.h"
@@ -503,15 +504,32 @@ TEST(PersistentNamingTest, AShellIsNamedAfterItsFeature) {
     }
 }
 
-// Of a part in facets still, as one imported without its exact form is, a shell of before Phase 163
-// makes what it did.
+namespace {
+
+/// A body in facets alone, with no exact form: no file is known to give one, but the build takes
+/// it.
+class CubeInFacets final : public hz::doc::ImportedBodyFeature {
+public:
+    CubeInFacets()
+        : ImportedBodyFeature(std::shared_ptr<const hz::topo::Solid>(
+                                  hz::model::PrimitiveFactory::makeBox(10.0, 10.0, 10.0)),
+                              "old.step") {}
+    hz::doc::FeatureOutput executeWithExact(const hz::doc::BuildContext& context,
+                                            std::unique_ptr<hz::topo::Solid> inputSolid,
+                                            std::string* reason) const override {
+        hz::doc::FeatureOutput out;
+        out.faceted = executeIn(context, std::move(inputSolid), reason);
+        return out;
+    }
+};
+
+}  // namespace
+
+// Of a part in facets, a shell of before Phase 163 makes what it did.
 TEST(PersistentNamingTest, APrismsShellInFacetsNamesAllOfIt) {
     Document part;
     part.setType(hz::doc::DocumentType::Part);
-    part.featureTree().addFeature(std::make_unique<hz::doc::ImportedBodyFeature>(
-        std::shared_ptr<const hz::topo::Solid>(
-            hz::model::PrimitiveFactory::makeBox(10.0, 10.0, 10.0)),
-        "old.step"));
+    part.featureTree().addFeature(std::make_unique<CubeInFacets>());
     ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
     ASSERT_EQ(part.exactSolid(), nullptr) << "in facets";
     std::string top;

@@ -83,11 +83,11 @@ bool flatOutline(const Face& face, double tolerance);
 /// @p tolerance, sagging no more than it (Ruling 17). One that cannot be cut is its outline, one
 /// facet, listed in @p outlined. A flat face, or one with no carrier, is one facet, its holes
 /// kept, or in triangles where its outline strays off its plane (offPlaneFacets, by the part's
-/// @p size). False, with @p error, where it has no boundary, or a curved one's outline meets
-/// itself.
+/// @p size). Its edges may lie up to @p off from its surface, where that is more than other systems
+/// leave. False, with @p error, where it has no boundary, or a curved one's outline meets itself.
 bool cutAsImported(const Face& face, const std::function<std::vector<Vec3>(const HalfEdge*)>& along,
                    double size, double maxAngle, double tolerance,
                    std::vector<SolidSewer::InputFace>& faces, std::vector<std::string>& outlined,
-                   std::string& error);
+                   std::string& error, double off = 0.0);
 
 }  // namespace hz::model::detail

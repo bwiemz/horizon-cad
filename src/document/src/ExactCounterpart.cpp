@@ -327,17 +327,23 @@ Check holdToFacets(const topo::Solid& exact, double exactVolume,
         }
         return 0.5 * normal.length();
     };
+    // A facet's face: one that is flat, an import's (`<face>/facet:<k>`), is its own.
+    const auto faceOf = [&faces](const topo::Face& facet) -> const Exact* {
+        auto found = faces.find(facet.topoId.tag());
+        if (found == faces.end()) found = faces.find(model::logicalFace(facet.topoId.tag()));
+        return found == faces.end() ? nullptr : &found->second;
+    };
     // The tolerances, and every face's name.
     for (const topo::Face* face : facets) {
         if (!face->alive) continue;
-        const auto found = faces.find(model::logicalFace(face->topoId.tag()));
-        if (found == faces.end()) {
+        const Exact* found = faceOf(*face);
+        if (found == nullptr) {
             check.kind = ExactNoteKind::NotChecked;
             check.note = "its facet " + face->topoId.tag() + " names no face of it";
             return check;
         }
         const auto corners = cornersOf(*face, limit);
-        if (corners.size() >= 3) bound += areaOf(corners) * found->second.tolerance;
+        if (corners.size() >= 3) bound += areaOf(corners) * found->tolerance;
     }
     if (difference <= bound) return check;
     // How far each face's surface stands off it, measured.
@@ -345,7 +351,7 @@ Check holdToFacets(const topo::Solid& exact, double exactVolume,
     for (const bool spline : {false, true}) {
         for (const topo::Face* face : facets) {
             if (!face->alive) continue;
-            const geo::Surface* surface = faces.at(model::logicalFace(face->topoId.tag())).surface;
+            const geo::Surface* surface = faceOf(*face)->surface;
             if ((surface->kind() == geo::SurfaceKind::Nurbs) != spline) continue;
             if (++measured % 64 == 0 && control != nullptr && control->cancel) {
                 check.cancelled = true;
@@ -615,6 +621,7 @@ std::shared_ptr<const ExactCounterpart> makeCounterpart(
             for (const topo::Solid* body : part.bodies())
                 definitions.push_back(definitionOf(*body));
             made->madeFrom = madeFrom(definitions);
+            if (!part.flatImports().empty()) made->madeFrom += " flat: " + part.flatImports();
         }
         if (previous && !previous->madeFrom.empty() && previous->madeFrom == made->madeFrom) {
             // Reused whole: its part, its mesh and its bodies; none meshed now.
@@ -725,6 +732,10 @@ std::shared_ptr<const ExactCounterpart> makeCounterpart(
         }
         made->solid = std::shared_ptr<const topo::Solid>(std::move(whole));
         made->mesh = std::move(shown);
+        if (!part.flatImports().empty()) {
+            made->noteKind = ExactNoteKind::ImportedInFlatFaces;
+            made->note = part.flatImports();
+        }
         return made;
     } catch (const std::exception& e) {
         return unmade(e.what());

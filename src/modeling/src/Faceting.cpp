@@ -293,7 +293,10 @@ constexpr double kOffSurfaceOfSize = 5e-5;
 
 class SurfaceMap {
 public:
-    explicit SurfaceMap(const geo::NurbsSurface& s) : m_s(s), m_size(sizeOf(s)) {}
+    /// @p off is how far off it a point may be and still be found on it, where that is more than
+    /// uvOf() allows of itself.
+    explicit SurfaceMap(const geo::NurbsSurface& s, double off = 0.0)
+        : m_s(s), m_size(sizeOf(s)), m_off(off) {}
 
     const geo::NurbsSurface& surface() const { return m_s; }
     /// How exactly a point is found on it (uvOf): a ten-millionth of its
@@ -317,10 +320,11 @@ public:
         // keep an edge to its surface. In the external corpus most files'
         // edges lie up to 4.6 micrometres off; IronCAD's impeller's, 20
         // micrometres off surfaces 600 mm across, though it says it is
-        // accurate to a micrometre. Never a thousandth of its size.
-        const double onIt =
-            std::max(1e-6 * m_size, std::min(std::max(kOffSurface, kOffSurfaceOfSize * m_size),
-                                             1e-3 * std::max(m_size, 1e-300)));
+        // accurate to a micrometre. Never a thousandth of its size, but where
+        // the caller allows it.
+        const double onIt = std::max({m_off, 1e-6 * m_size,
+                                      std::min(std::max(kOffSurface, kOffSurfaceOfSize * m_size),
+                                               1e-3 * std::max(m_size, 1e-300))});
         UV best = m_s.locate(p);
         const double tol = 1e-7 * std::max(m_size, 1e-300);
         if (miss(best) > tol && miss(best) > onIt) {
@@ -378,6 +382,7 @@ public:
 private:
     const geo::NurbsSurface& m_s;
     double m_size;
+    double m_off;
     std::map<Key, std::optional<UV>> m_uv;
 };
 
@@ -1794,7 +1799,7 @@ namespace detail {
 bool cutAsImported(const Face& face, const std::function<std::vector<Vec3>(const HalfEdge*)>& along,
                    double size, double maxAngle, double tolerance,
                    std::vector<SolidSewer::InputFace>& faces, std::vector<std::string>& outlined,
-                   std::string& error) {
+                   std::string& error, double off) {
     const auto outer = loopOf(face.outerLoop);
     if (outer.empty()) {
         error = "a face has no boundary";
@@ -1825,7 +1830,7 @@ bool cutAsImported(const Face& face, const std::function<std::vector<Vec3>(const
     const bool curved = surface != nullptr && !isFlat(*surface);
 
     if (curved) {
-        SurfaceMap map(*surface);
+        SurfaceMap map(*surface, off);
         const auto edgesOf = [&along](const std::vector<const HalfEdge*>& loop) {
             std::vector<std::vector<Vec3>> edges;
             edges.reserve(loop.size());
@@ -1927,7 +1932,7 @@ bool describedByCurves(const topo::Solid& solid) {
                        [](const Edge& e) { return e.curve && e.curve->degree() > 1; });
 }
 
-FacetedSolid facetCurved(const topo::Solid& exact, double maxAngle) {
+FacetedSolid facetCurved(const topo::Solid& exact, double maxAngle, double offOfSize) {
     FacetedSolid result;
     // A face with no carrier is cut below as flat, its outline: where it is not, there is
     // nothing to cut it on, and its corners (two, on an exact cylinder's side) are no outline of
@@ -1994,10 +1999,20 @@ FacetedSolid facetCurved(const topo::Solid& exact, double maxAngle) {
         return s;
     };
 
+    // Its size by its edges, not by its corners: a cylinder has two, a height apart.
+    double offSurface = 0.0;
+    if (offOfSize > 0.0) {
+        math::BoundingBox box;
+        for (const auto& [edge, points] : samples) {
+            for (const Vec3& p : points) box.expand(p);
+        }
+        if (box.isValid()) offSurface = offOfSize * (box.max() - box.min()).length();
+    }
+
     std::vector<SolidSewer::InputFace> faces;
     for (const auto& face : exact.faces()) {
-        if (!cutAsImported(face, along, size, maxAngle, 0.0, faces, result.outlined,
-                           result.error)) {
+        if (!cutAsImported(face, along, size, maxAngle, 0.0, faces, result.outlined, result.error,
+                           offSurface)) {
             return result;
         }
     }

@@ -97,7 +97,7 @@ double outwardSign(const topo::Solid& solid) {
 }
 
 std::optional<FacePlane> planeOf(const topo::Face& face, double outward) {
-    if (face.exactSurface) return planeOfExact(face);
+    if (face.exactSurface && !face.analyticSurface) return planeOfExact(face);
     if (!face.outerLoop || !face.outerLoop->halfEdge) return std::nullopt;
     // Not flat, though its corners are in one plane: a facet of a curved
     // face (its ideal, a cylinder's side, curved), or a face on a curved

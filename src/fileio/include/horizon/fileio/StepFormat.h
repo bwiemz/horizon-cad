@@ -29,14 +29,10 @@ struct StepReadOptions {
     /// say which unit it is in; taken as millimetres, a file in inches came
     /// in 25.4 times too small, with only a warning to say so.
     std::optional<math::LengthUnit> unknownLengthUnit;
-    /// For STEP embedded in native part files only (an imported body, saved before the exact
-    /// kernel read its faces): a solid whose exact form cannot be made is kept as it was read
-    /// before, its carriers alone and no exact fields, rather than left out. It is built from the
-    /// file as the file has it, with nothing a failed exact pass did to it (a seam inserted, an
-    /// edge split), and the read's ImportReport::converted says "solid <i>: not exact (<why>);
-    /// kept as it was". A STEP import never sets it: what cannot be exact is left out with why
-    /// (decision 1b). Facet approximations are not reported again: the import that made the body
-    /// reported them.
+    /// For STEP embedded in native part files only (an imported body): a solid whose exact form
+    /// cannot be made is kept whatever it is, and the read's ImportReport::converted says "solid
+    /// <i>: not exact (<why>); kept as it was". A STEP import never sets it: what cannot be made of
+    /// flat faces either is left out with why, and what can is said among what was approximated.
     bool keepWhenNotExact = false;
 };
 
@@ -147,9 +143,12 @@ struct StepWritePart {
 /// solid's size, and the report says how exact a solid so read is. The file's
 /// UNCERTAINTY_MEASURE says only how near a closed B-spline curve's ends must be to join (and a
 /// vertex to be at the join), no coarser than a thousandth of the curve. A solid whose exact form
-/// cannot be made, strays beyond the limit, or does not hold together (topo::validateExact) is
-/// left out with why: nothing faceted comes in for it (StepReadOptions::keepWhenNotExact aside,
-/// for a native file's embedded STEP). A solid's shell written inside out (an outer shell whose
+/// cannot be made, strays beyond the limit, or does not hold together (topo::validateExact) comes
+/// in without one, as the file has it, on its carriers alone: with no exact field, and with nothing
+/// that a failed exact pass did to it (a seam inserted, an edge split). An imported body is made of
+/// flat faces from that (model::exact::flatForm), and the report says so, with the face or the edge
+/// that it was for, and why. One that cannot be made so, or would be another part than the file
+/// means, is left out with why. A solid's shell written inside out (an outer shell whose
 /// faces face into it, consistently: the signed volume it encloses, integrated on its exact
 /// faces, is negative; or a void's facing out of the void) is turned round as it is read, its
 /// loops run the other way and its faces reversed, so that every solid comes in facing out and
@@ -163,16 +162,6 @@ struct StepWritePart {
 /// the wrong size. A solid that cannot be rebuilt is reported and the rest
 /// still come in. A solid with voids (BREP_WITH_VOIDS) comes in as a body
 /// with cavities, each a shell facing into its void, and goes out as one.
-///
-/// Known limitations (documented, by design of this first slice):
-/// - Faces on analytic surfaces import with an untrimmed carrier patch sized
-///   to the loop extent (PLANE, spanning the boundary-curve control hulls) or
-///   the full closed surface (CYLINDRICAL_SURFACE); non-rectangular planar
-///   faces and partial cylindrical faces therefore over-cover visually until
-///   surface trimming lands.
-/// - Curved faces are measured by their vertex polygons (see
-///   MassProperties), so a round hole's wall, bounded by a few arcs, adds
-///   little to a volume, although the faces around it are drawn with it.
 class StepFormat {
 public:
     using WriteOptions = StepWriteOptions;
@@ -189,8 +178,9 @@ public:
 
     /// Read all MANIFOLD_SOLID_BREP solids from a Part-21 file, in
     /// millimetres whatever the file's length unit, each with its exact form
-    /// (see above). A solid that cannot be rebuilt, or made exact, is left out
-    /// and named in @p report; the others still come in.
+    /// where that can be made (see above). A solid that cannot be rebuilt, or
+    /// made of flat faces either, is left out and named in @p report; the
+    /// others still come in.
     /// Returns an empty vector when none can be read (see lastError()).
     ///
     /// @p cancelled, when given, is looked at all the way through: once it

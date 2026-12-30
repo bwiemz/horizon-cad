@@ -5165,6 +5165,11 @@ begin building your part.</source>
         <translation type="unfinished">정확한 형상이 패싯과 일치하지 않음</translation>
     </message>
     <message>
+        <location line="+2"/>
+        <source>Imported in flat faces</source>
+        <translation type="unfinished">평면으로 가져옴</translation>
+    </message>
+    <message>
         <location line="+581"/>
         <source>All Supported Files (*.hcad *.hzpart *.hzasm *.hzdwg *.dxf *.dwg);;Horizon CAD Drawings (*.hcad);;Horizon Parts (*.hzpart);;Horizon Assemblies (*.hzasm);;Horizon Drawing Sheets (*.hzdwg);;DXF Files (*.dxf);;DWG Files (*.dwg);;All Files (*)</source>
         <translation type="unfinished">지원되는 모든 파일 (*.hcad *.hzpart *.hzasm *.hzdwg *.dxf *.dwg);;Horizon CAD 도면 (*.hcad);;Horizon 부품 (*.hzpart);;Horizon 어셈블리 (*.hzasm);;Horizon 도면 시트 (*.hzdwg);;DXF 파일 (*.dxf);;DWG 파일 (*.dwg);;모든 파일 (*)</translation>
@@ -5252,6 +5257,15 @@ begin building your part.</source>
         <source>Exact (integrated on its faces as they were imported; its volume and area to within %1):
 </source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>An imported body in the part could not be read exactly: it is measured as it is here, in flat faces.
+
+</source>
+        <translation type="unfinished">부품의 가져온 바디 하나를 정확하게 읽을 수 없었습니다. 여기 있는 그대로 평면으로 측정합니다.
+
+</translation>
     </message>
     <message>
         <location line="-15"/>

@@ -244,6 +244,10 @@ bool holdsNameOf(const std::string& id, const std::string& name) {
 FormerNames::Read FormerNames::read(const StoredReference& kept, const BuildContext& part) const {
     if (kept.name.empty()) return {};
     if (kept.given == NameAge::Now) return {kept.name, nullptr};
+    // The flat faces of one, and the edges between, are what they were.
+    if (isOfFlatImport(kept.name) && has(kept.kind, kept.name, part.solidsWith(kept.name))) {
+        return {kept.name, nullptr};
+    }
     const bool anew = piecesAnew(kept.given);
     const bool blendsAnew = this->blendsAnew(kept.given);
     std::string name = blendsAnew ? withoutBody(kept.name) : kept.name;
@@ -354,6 +358,15 @@ bool FormerNames::isOfPrism(const std::string& name) const {
         return shell != nullptr && shell->method() == ShellFeature::Method::Prism &&
                holdsNameOf(shell->featureID(), name);
     });
+}
+
+bool FormerNames::isOfFlatImport(const std::string& name) const {
+    return !holds(name, "/piece:") &&
+           std::any_of(m_features.begin(), m_features.end(), [&name](const Feature* feature) {
+               const auto* imported = dynamic_cast<const ImportedBodyFeature*>(feature);
+               return imported != nullptr && !imported->isReadExactly() &&
+                      name.rfind(imported->featureID() + "/", 0) == 0;
+           });
 }
 
 std::string FormerNames::withoutBody(const std::string& name) const {

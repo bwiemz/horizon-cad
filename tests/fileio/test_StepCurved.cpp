@@ -927,8 +927,9 @@ TEST(StepCurvedTest, ASideBetweenTwoRimsWithNoSeamIsCutIntoFacets) {
 // rim still bounds its face; beyond, it does not: this cylinder's thousandth
 // is under 3.5 micrometres, and a rim 10 off is not on it. Re-baselined at
 // Task 6 (exact exchange): that solid came in faceted, its side one outlined
-// facet; now seamed or not its rims stand off beyond the solid's limit, so
-// it is left out, and the reason says how far.
+// facet, and then not at all, its rims standing off beyond the solid's limit;
+// and at stage 7's Task 13: it is in flat faces between its rims as they are,
+// and the report says how far off they stand.
 TEST(StepCurvedTest, ARimAMicrometreOffItsSurfaceStillBoundsIt) {
     const auto near = measure(bandCylinder("1.0005"));
     EXPECT_EQ(near.outlined, 0u) << "half a micrometre off";
@@ -936,13 +937,15 @@ TEST(StepCurvedTest, ARimAMicrometreOffItsSurfaceStillBoundsIt) {
     EXPECT_EQ(importedBuildProblem(bandCylinder("1.0005")), "");
 
     hz::io::ImportReport report;
-    EXPECT_TRUE(
-        StepFormat::fromString(bandCylinder("1.01"), &report, nullptr, inMillimetres()).empty())
-        << "ten micrometres off: not on it";
-    const std::string& why = StepFormat::lastError();
-    EXPECT_NE(why.find("its curve stands 0.01 off its face's surface, beyond the limit of 0.00346"),
+    EXPECT_EQ(
+        StepFormat::fromString(bandCylinder("1.01"), &report, nullptr, inMillimetres()).size(), 1u)
+        << StepFormat::lastError();
+    ASSERT_EQ(report.approximated.size(), 1u) << "ten micrometres off: not on it";
+    EXPECT_NE(report.approximated.front().find(
+                  " flat faces, since it could not be made exact: its curve stands 0.01 off its "
+                  "face's surface, beyond the limit of 0.00346"),
               std::string::npos)
-        << why;
+        << report.approximated.front();
 }
 
 // A face whose loops are all plain FACE_BOUNDs has for its outline the one

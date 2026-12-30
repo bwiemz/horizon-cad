@@ -24,6 +24,11 @@ using math::Vec3;
 
 namespace {
 
+/// Whether @p edge is exact, and not a chord.
+bool isExactEdge(const topo::Edge& edge) {
+    return edge.exactCurve != nullptr && edge.analyticCurve == nullptr;
+}
+
 /// The middle of the box around all of @p faces.
 Vec3 middleOf(const std::vector<const topo::Face*>& faces) {
     math::BoundingBox box;
@@ -38,7 +43,7 @@ Vec3 middleOf(const std::vector<const topo::Face*>& faces) {
 /// Whether each of @p edges is straight.
 bool areStraight(const std::vector<const topo::Edge*>& edges) {
     // A facetted solid's straight edge is one; one name's several are a curve's chords.
-    if (!edges.front()->exactCurve) return edges.size() == 1;
+    if (!isExactEdge(*edges.front())) return edges.size() == 1;
     for (const topo::Edge* edge : edges) {
         if (edge->exactCurve && edge->exactCurve->kind() == geo::CurveKind::Line) continue;
         const auto frame = MateGeometry::frameForEdges({edge});
@@ -89,6 +94,14 @@ double lengthOver(const geo::Curve3& curve, double from, double to) {
 }
 
 }  // namespace
+
+bool FacePick::isExact() const {
+    return faces.front()->exactSurface != nullptr && faces.front()->analyticSurface == nullptr;
+}
+
+bool EdgePick::isExact() const {
+    return isExactEdge(*edges.front());
+}
 
 std::vector<FacePick> facePicks(const topo::Solid& solid) {
     std::vector<FacePick> picks;

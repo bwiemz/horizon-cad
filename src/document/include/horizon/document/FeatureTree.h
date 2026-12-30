@@ -6,6 +6,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -38,16 +39,18 @@ class BuiltPart;
 class Sketch;
 struct ExactCounterpart;
 
-/// Why a part whose bodies would give it an exact counterpart is shown from its facets instead,
-/// as a kind (Document::exactNoteKind): the window says it in its own words, translated, and the
-/// note's detail (Document::exactNote) beside them. The kind is what is translated; the document
-/// builds no words for it. The detail stays a technical reason in English, as an import's report
-/// and a `problem` string are (Ruling 38): which face, and why, or the two volumes.
+/// Why a part whose bodies would give it an exact counterpart is shown from its facets instead, or
+/// what its exact counterpart leaves out, as a kind (Document::exactNoteKind): the window says it
+/// in its own words, translated, and the note's detail (Document::exactNote) beside them. The kind
+/// is what is translated; the document builds no words for it. The detail stays a technical reason
+/// in English, as an import's report and a `problem` string are (Ruling 38): which face, and why,
+/// or the two volumes.
 enum class ExactNoteKind {
-    None,             ///< no note: the part is shown exactly, or has no counterpart by design
-    ShownFromFacets,  ///< its exact form could not be had, meshed or measured
-    NotChecked,       ///< its exact form could not be held to its facets (exactNote says why)
-    Disagrees,        ///< its exact form measures otherwise than its facets
+    None,                 ///< no note: the part is shown exactly, or is in facets by design
+    ShownFromFacets,      ///< its exact form could not be had, meshed or measured
+    NotChecked,           ///< its exact form could not be held to its facets (exactNote says why)
+    Disagrees,            ///< its exact form measures otherwise than its facets
+    ImportedInFlatFaces,  ///< it is shown exactly, and an import in it is in flat faces
 };
 
 /// Upper bounds on feature resolution and repetition. Feature parameters come
@@ -130,7 +133,8 @@ public:
         addDraft();
         addBoolean();
     }
-    /// The body of a loft or a sweep, built exactly: before the Boolean that combines it.
+    /// The body of a loft or a sweep, built exactly, or of an import in flat faces: before the
+    /// Boolean that combines it.
     void addLoft() { m_loft = true; }
     void take(const PartMet& other) {
         m_boolean = m_boolean || other.m_boolean;
@@ -147,10 +151,11 @@ public:
 
     bool boolean() const { return m_boolean; }
     bool blend() const { return m_blend; }
-    /// Whether a loft or a sweep has: every older build made it of facets.
+    /// Whether a loft or a sweep has, or an import in flat faces: every older build had the part
+    /// in facets from then on.
     bool loft() const { return m_loft; }
     /// Whether what made facets of it whatever it was done to has met it, in the build of @p age: a
-    /// loft or a sweep, and a shell or a draft but in the last of them.
+    /// loft or a sweep, an import in flat faces, and a shell or a draft but in the last of them.
     bool facesAnew(NameAge age) const {
         return m_loft || (age != NameAge::BeforeLofts && m_reface);
     }
@@ -1428,25 +1433,45 @@ public:
     /// and whose edges are named by the same pass. So model::logicalEdge names
     /// one curve from its chords there and from its edge here, or from its
     /// pieces here where the body holds it in several (a rim a seam was
-    /// inserted on): `<edge>/chord:<k>` on both sides. Null when not every face
-    /// of it is exact: a body a part file kept as it was read before the exact
-    /// kernel (note() says why).
-    std::unique_ptr<topo::Solid> exactBody() const;
+    /// inserted on): `<edge>/chord:<k>` on both sides. Where not every face of
+    /// it could be read exactly, the body in flat faces, one for each facet
+    /// (model::exact::flatForm), and named as they are; null, and why in
+    /// @p reason, where it cannot be made of those either.
+    std::unique_ptr<topo::Solid> exactBody(std::string* reason = nullptr) const;
+    /// Whether every face of the body as read is exact.
+    bool isReadExactly() const;
+    /// Whether it is not, and is in flat faces: a part it was in was in facets, all of it, in files
+    /// of format 35 and older.
+    bool isInFlatFaces() const;
 
     const std::shared_ptr<const topo::Solid>& solid() const { return m_solid; }
     const std::string& source() const { return m_source; }
 
-    /// What its import said of a body that is not exact, as the import's
-    /// report said it (a part file saved before the exact kernel, whose body
-    /// no exact form holds: `imported body "<source>": not exact (<why>);
-    /// kept as it was`). Empty for an exact body. Not saved: it is said again
-    /// whenever the body is read.
+    /// What reading it said of a body that is not exact (`imported body
+    /// "<source>": not exact (<why>); kept as it was`). Empty for an exact
+    /// body, and for one just imported, of which the import's report said it.
+    /// Not saved: it is said again whenever the body is read.
     const std::string& note() const { return m_note; }
     void setNote(std::string note) { m_note = std::move(note); }
 
 private:
     /// Its faces named `<featureID>/face:<i>`, by their order in the solid.
     void nameFaces(topo::Solid& body) const;
+    /// Its edges, or those of what it was cut into, after its faces.
+    void nameEdges(topo::Solid& body) const;
+
+    /// The body in flat faces, or why there is none, and the names it was made with.
+    struct FlatBody {
+        std::string featureID;
+        model::NamingScheme naming = model::NamingScheme::Positional;
+        std::unique_ptr<const topo::Solid> solid;
+        std::string problem;
+    };
+    /// That of a body that was not read exactly: made once, since each build asks for it, and of a
+    /// large body it takes as long as a cut in it does.
+    std::shared_ptr<const FlatBody> flatBody() const;
+    mutable std::mutex m_flatLock;
+    mutable std::shared_ptr<const FlatBody> m_flat;
 
     std::shared_ptr<const topo::Solid> m_solid;
     std::string m_source;

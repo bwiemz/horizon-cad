@@ -18,6 +18,7 @@
 #include "horizon/geometry/surfaces/Outline.h"
 #include "horizon/geometry/surfaces/Surface.h"
 #include "horizon/math/Constants.h"
+#include "horizon/modeling/HoleCallout.h"
 #include "horizon/modeling/Naming.h"
 
 namespace hz::model::exact {
@@ -125,12 +126,15 @@ private:
         return edge.edge->halfEdge->face == edge.edge->halfEdge->twin->face;
     }
 
-    /// Whether @p edge is between two facets of one round face.
+    /// Whether @p edge is between two facets of one round face, or two parts of one facet.
     static bool isBetweenFacets(const EdgeDomain& edge) {
         const std::string& own = edge.edge->halfEdge->face->topoId.tag();
         const std::string& other = edge.edge->halfEdge->twin->face->topoId.tag();
-        return own != other && own.find("/facet:") != std::string::npos &&
-               other.find("/facet:") != std::string::npos && logicalFace(own) == logicalFace(other);
+        if (own == other || own.find("/facet:") == std::string::npos ||
+            other.find("/facet:") == std::string::npos) {
+            return false;
+        }
+        return withoutPiece(logicalFace(own)) == withoutPiece(logicalFace(other));
     }
 
     /// Whether the faces beside @p edge go over into one another all along it.

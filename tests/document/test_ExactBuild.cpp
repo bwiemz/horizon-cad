@@ -836,13 +836,13 @@ TEST(ExactBuild, WhatIsChosenIsNoneOfItsCopies) {
             EXPECT_NEAR(massOf(exactPart(*hollow)), whole - inside, 1e-6);
         }
     }
-    // On facets, with an import beside them that has no exact form.
+    // On facets, with a body beside them that has no exact form.
     Document faceted;
     addBox(faceted, "block", Vec3(10, 10, 10), Vec3());
     auto pattern = PatternFeature::makeLinear(Vec3(1, 0, 0), 30.0, 3);
     pattern->setTargets({"block"});
     add(faceted, std::move(pattern));
-    add(faceted, hz::in_facets::imported(Vec3(0, 40, 0)));
+    add(faceted, hz::in_facets::importedInFacetsAlone(Vec3(0, 40, 0)));
     ASSERT_TRUE(faceted.rebuildModel()) << faceted.lastBuildMessage();
     const double sharp = hz::model::MassPropertiesCalculator::compute(*faceted.solid()).volume;
     auto* round = add(faceted, std::make_unique<hz::doc::FilletFeature>(named({edge}), 2.0));

@@ -376,7 +376,7 @@ TEST(AssemblyDocument, AnInterferenceSaysWhyItWasNotMeasured) {
     EXPECT_EQ(std::min(pair.componentA, pair.componentB), 7u);
     EXPECT_EQ(std::max(pair.componentA, pair.componentB), 9u);
     EXPECT_FALSE(pair.volumeResolved);
-    EXPECT_EQ(pair.problem.rfind(side + ": ", 0), 0u) << pair.problem;
+    EXPECT_EQ(pair.problem.rfind("face " + side + ": ", 0), 0u) << pair.problem;
 }
 
 namespace {

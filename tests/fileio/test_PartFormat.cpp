@@ -161,7 +161,9 @@ TEST(PartFormatTest, ProfilesOfEllipsesAndSplinesRoundTrip) {
     ASSERT_TRUE(drop);
     plate->addEntity(drop);
     original.addSketch(plate);
-    original.featureTree().addFeature(std::make_unique<ExtrudeFeature>(plate, Vec3(0, 0, 1), 10.0));
+    auto extrude = std::make_unique<ExtrudeFeature>(plate, Vec3(0, 0, 1), 10.0);
+    extrude->restoreFeatureID("extrude_1");
+    original.featureTree().addFeature(std::move(extrude));
     auto dome = std::make_shared<Sketch>();
     const auto half = std::make_shared<DraftEllipse>(Vec2(120, 30), 12.0, 7.0);
     half->setPart(0.0, hz::math::kPi);
@@ -1442,15 +1444,17 @@ std::shared_ptr<const hz::topo::Solid> savedAndOpened(std::unique_ptr<hz::topo::
 }  // namespace
 
 // A box whose corner stands 0.2 off its faces' planes, as a Creo part's did: no exact form holds
-// it (the gate leaves it out of a STEP import), yet a part that holds it as its imported body
-// opens, its body kept as master kept it, carriers and no exact fields, and the report says so.
+// it (a STEP import has it in flat faces), and a part that holds it as its imported body opens with
+// it kept as master kept it, carriers and no exact fields, and the report says so.
 TEST(PartFormat, AnOldImportedBodyThatCannotBeExactStillOpens) {
     auto box = hz::model::PrimitiveFactory::makeBox(7.0, 11.0, 13.0);
     std::string text = hz::io::StepFormat::toString({box.get()});
     const std::string corner = "(7.,11.,13.)";
     ASSERT_NE(text.find(corner), std::string::npos);
     text.replace(text.find(corner), corner.size(), "(7.,11.,13.2)");
-    EXPECT_TRUE(hz::io::StepFormat::fromString(text).empty()) << "a STEP import leaves it out";
+    const auto flat = hz::io::StepFormat::fromString(text);
+    ASSERT_EQ(flat.size(), 1u) << hz::io::StepFormat::lastError();
+    EXPECT_FALSE(hz::topo::hasExactFaces(*flat[0])) << "as the file has it: the part makes them";
     hz::io::StepReadOptions keep;
     keep.keepWhenNotExact = true;
     auto read = hz::io::StepFormat::fromString(text, nullptr, nullptr, keep);

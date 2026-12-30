@@ -64,7 +64,7 @@ QString faceText(const model::FacePick& face) {
         return said(QT_TRANSLATE_NOOP("hz::ui::MainWindow", "facing %1 at %2"))
             .arg(formatPoint(plane->direction), middle);
     }
-    if (face.faces.front()->exactSurface && face.frame) {
+    if (face.isExact() && face.frame) {
         const QString radius = QString::number(face.frame->radius, 'g', 6);
         switch (face.frame->kind) {
             case model::MateFrameKind::Cylindrical:

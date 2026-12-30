@@ -208,8 +208,8 @@ public:
     /// solid.
     std::shared_ptr<const geo::MeshData> exactOrFacetedMesh() const;
     /// Why the part has no exact counterpart where its bodies would give it
-    /// one, as a kind, which the window says in its own words; None
-    /// otherwise.
+    /// one, or that an import in it is in flat faces, as a kind, which the
+    /// window says in its own words; None otherwise.
     ExactNoteKind exactNoteKind() const;
     /// The note's detail, the technical reason (a face and why it could not
     /// be meshed, or the two volumes that disagree), for a tooltip or a log;

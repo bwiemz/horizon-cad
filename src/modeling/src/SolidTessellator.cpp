@@ -223,9 +223,13 @@ void appendEdges(const topo::Solid& solid, double tolerance, geo::MeshData& out)
         if (!he || !he->origin || !he->next || !he->next->origin || !he->face) continue;
         if (he->twin && he->twin->face == he->face) continue;
         // An exact edge parts two faces as read: shown. A faceted one, as a
-        // facet's edge may be a line across one smooth surface.
-        if (!edge.exactCurve && he->twin && he->twin->face &&
-            !showsAsEdge(*he->face, *he->twin->face, normals)) {
+        // facet's edge may be a line across one smooth surface; and so may that
+        // of two flat faces that stand for a round one.
+        const topo::Face* other = he->twin != nullptr ? he->twin->face : nullptr;
+        const bool isBesideFacets =
+            !edge.exactCurve ||
+            (other != nullptr && he->face->analyticSurface && other->analyticSurface);
+        if (isBesideFacets && other != nullptr && !showsAsEdge(*he->face, *other, normals)) {
             continue;
         }
         geo::MeshData::Edge shown;

@@ -5187,6 +5187,11 @@ um Ihr Teil aufzubauen.</translation>
         <translation type="unfinished">Exakte Form weicht von ihren Facetten ab</translation>
     </message>
     <message>
+        <location line="+2"/>
+        <source>Imported in flat faces</source>
+        <translation type="unfinished">Mit ebenen Flächen importiert</translation>
+    </message>
+    <message>
         <location line="+581"/>
         <source>All Supported Files (*.hcad *.hzpart *.hzasm *.hzdwg *.dxf *.dwg);;Horizon CAD Drawings (*.hcad);;Horizon Parts (*.hzpart);;Horizon Assemblies (*.hzasm);;Horizon Drawing Sheets (*.hzdwg);;DXF Files (*.dxf);;DWG Files (*.dwg);;All Files (*)</source>
         <translation type="unfinished">Alle unterstützten Dateien (*.hcad *.hzpart *.hzasm *.hzdwg *.dxf *.dwg);;Horizon-CAD-Zeichnungen (*.hcad);;Horizon-Teile (*.hzpart);;Horizon-Baugruppen (*.hzasm);;Horizon-Zeichnungsblätter (*.hzdwg);;DXF-Dateien (*.dxf);;DWG-Dateien (*.dwg);;Alle Dateien (*)</translation>
@@ -5275,6 +5280,15 @@ um Ihr Teil aufzubauen.</translation>
         <source>Exact (integrated on its faces as they were imported; its volume and area to within %1):
 </source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>An imported body in the part could not be read exactly: it is measured as it is here, in flat faces.
+
+</source>
+        <translation type="unfinished">Ein importierter Körper des Teils konnte nicht exakt gelesen werden: Er wird so gemessen, wie er hier ist, mit ebenen Flächen.
+
+</translation>
     </message>
     <message>
         <location line="-15"/>

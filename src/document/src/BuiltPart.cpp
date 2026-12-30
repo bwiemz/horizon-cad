@@ -397,6 +397,7 @@ void BuiltPart::become(std::unique_ptr<topo::Solid> faceted, ByFacets by) {
     m_sources.clear();
     m_plan = {};
     m_note.clear();
+    m_flatImports.clear();
     m_facets = std::move(faceted);
 }
 
@@ -417,11 +418,13 @@ Applied BuiltPart::combine(const Feature& feature, FeatureOutput made, std::stri
 Applied BuiltPart::add(BodyOperation operation, const Feature& feature, FeatureOutput made,
                        std::string* reason) {
     if (!made.exact && !made.faceted) return Applied::NoBody;
-    if (dynamic_cast<const LoftFeature*>(&feature) != nullptr ||
+    const bool first = empty();
+    const auto* imported = dynamic_cast<const ImportedBodyFeature*>(&feature);
+    const bool isFlatImport = imported != nullptr && !imported->isReadExactly();
+    if ((isFlatImport && made.exact) || dynamic_cast<const LoftFeature*>(&feature) != nullptr ||
         dynamic_cast<const SweepFeature*>(&feature) != nullptr) {
         m_met.addLoft();
     }
-    const bool first = empty();
     if (made.exact && (first || exact())) {
         const std::size_t before = m_sources.size();
         const std::size_t whole = m_begun++;
@@ -433,7 +436,16 @@ Applied BuiltPart::add(BodyOperation operation, const Feature& feature, FeatureO
         }
         m_plan.byFeature[feature.featureID()] = feature.facetResolution();
         m_facets.reset();
-        if (combineExact(operation, std::move(tool), reason)) return Applied::Done;
+        if (combineExact(operation, std::move(tool), reason)) {
+            if (isFlatImport) {
+                if (!m_flatImports.empty()) m_flatImports += "; ";
+                m_flatImports += imported->note().empty()
+                                     ? "imported body \"" + imported->source() +
+                                           "\" could not be read exactly: its faces are flat"
+                                     : imported->note();
+            }
+            return Applied::Done;
+        }
         m_sources.resize(before);
         return Applied::Failed;
     }
@@ -441,7 +453,6 @@ Applied BuiltPart::add(BodyOperation operation, const Feature& feature, FeatureO
     // In facets, from here on. An import with no exact form is why, while nothing since has done
     // otherwise.
     std::string note;
-    const auto* imported = dynamic_cast<const ImportedBodyFeature*>(&feature);
     if (operation == BodyOperation::NewBody && (made.exact || imported != nullptr)) {
         note = m_note;
         if (imported != nullptr && (first || exact())) {

@@ -1651,6 +1651,8 @@ QString MainWindow::exactNoteText(doc::ExactNoteKind kind) {
             return tr("Exact form not checked");
         case doc::ExactNoteKind::Disagrees:
             return tr("Exact form disagrees with its facets");
+        case doc::ExactNoteKind::ImportedInFlatFaces:
+            return tr("Imported in flat faces");
         case doc::ExactNoteKind::None:
             break;
     }
@@ -3920,9 +3922,15 @@ void MainWindow::onMassProperties() {
         }
         const bool tolerant = standOff > topo::exactTolerance(*exact).linear;
         const bool imported = madeOfImportsAlone(*m_document);
+        // Exact of what the part is; of a flat import, that is its flat faces.
+        const QString first =
+            m_document->exactNoteKind() == doc::ExactNoteKind::ImportedInFlatFaces
+                ? header + tr("An imported body in the part could not be read exactly: it is "
+                              "measured as it is here, in flat faces.\n\n")
+                : header;
         MassText wording = [=](const model::IdealMassProperties* measured, const QString& why) {
             if (measured == nullptr) {
-                return header +
+                return first +
                        (imported ? tr("Exact (integrated on its faces as they were imported):\n")
                                  : tr("Exact (integrated on its exact faces):\n")) +
                        why;
@@ -3948,7 +3956,7 @@ void MainWindow::onMassProperties() {
                 said = imported ? tr("Exact (integrated on its faces as they were imported):\n")
                                 : tr("Exact (integrated on its exact faces):\n");
             }
-            return header + said + measures(measured->properties) + QStringLiteral("\n\n") +
+            return first + said + measures(measured->properties) + QStringLiteral("\n\n") +
                    inertia(measured->properties, tr("exact"));
         };
         // On a worker by the faceted path's rule: always, or in Auto, for a

@@ -12,16 +12,22 @@
 #include "ExactShapes.h"
 #include "horizon/drafting/DraftLine.h"
 #include "horizon/drafting/SketchPlane.h"
+#include "horizon/fileio/StepFormat.h"
 #include "horizon/geometry/curves/Curve3.h"
 #include "horizon/geometry/surfaces/Surface.h"
 #include "horizon/math/ModelTolerance.h"
 #include "horizon/math/Vec2.h"
 #include "horizon/math/Vec3.h"
+#include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/ExactPrimitives.h"
+#include "horizon/modeling/ExactReface.h"
 #include "horizon/modeling/Extrude.h"
 #include "horizon/modeling/FacetResolution.h"
 #include "horizon/modeling/Faceting.h"
 #include "horizon/modeling/FlatFaces.h"
+#include "horizon/modeling/HoleCallout.h"
+#include "horizon/modeling/MateGeometry.h"
+#include "horizon/modeling/Naming.h"
 #include "horizon/modeling/PrimitiveFactory.h"
 #include "horizon/topology/ExactTolerance.h"
 #include "horizon/topology/ExactValidator.h"
@@ -171,26 +177,141 @@ TEST(FlatFacesTest, AFacetThatTurnsInwardIsDividedInsideItself) {
     EXPECT_NEAR(covered, area, 1e-9) << "all of it, and none of it twice";
 }
 
-// A face with a hole in it is not divided: it is said which, and why.
-TEST(FlatFacesTest, AFacetWithAHoleThatIsNotFlatIsRefused) {
+namespace {
+
+/// A plate of 10 by 10, 10 thick, with a square hole from (@p from, @p from) to (@p to, @p to), in
+/// facets.
+SolidPtr holedPlate(double from, double to) {
     std::vector<std::shared_ptr<hz::draft::DraftEntity>> profile;
-    const auto ring = [&profile](double from, double to) {
-        const std::vector<Vec2> corners = {{from, from}, {to, from}, {to, to}, {from, to}};
+    const auto ring = [&profile](double lo, double hi) {
+        const std::vector<Vec2> corners = {{lo, lo}, {hi, lo}, {hi, hi}, {lo, hi}};
         for (std::size_t i = 0; i < 4; ++i) {
             profile.push_back(
                 std::make_shared<hz::draft::DraftLine>(corners[i], corners[(i + 1) % 4]));
         }
     };
     ring(0, 10);
-    ring(4, 6);
+    ring(from, to);
     const auto holed =
         hz::model::Extrude::exact(profile, hz::draft::SketchPlane(), Vec3(0, 0, 1), 10.0, "plate");
-    ASSERT_NE(holed, nullptr);
-    const auto facets = hz::model::facetExact(*holed, FacetResolution{}).solid;
+    return holed ? hz::model::facetExact(*holed, FacetResolution{}).solid : nullptr;
+}
+
+}  // namespace
+
+// So is one with a hole in it, round the hole.
+TEST(FlatFacesTest, AFacetWithAHoleThatIsNotFlatIsDividedRoundIt) {
+    const auto facets = holedPlate(4, 6);
     ASSERT_NE(facets, nullptr);
     std::string problem;
-    ASSERT_NE(flatFaced(*facets, &problem), nullptr) << "flat, it is taken: " << problem;
+    const auto whole = flatFaced(*facets, &problem);
+    ASSERT_NE(whole, nullptr) << "flat, it is one face: " << problem;
+    EXPECT_EQ(namesOf(whole->faces()), namesOf(facets->faces()));
     cornerAt(*facets, {10, 10, 10}).point.z = 11.0;
+    const auto flat = flatFaced(*facets, &problem);
+    ASSERT_NE(flat, nullptr) << problem;
+    expectFlat(*flat);
+    double covered = 0.0;
+    int triangles = 0;
+    for (const auto& face : flat->faces()) {
+        if (face.topoId.tag().find("plate/cap_top/facet:") != 0) continue;
+        EXPECT_TRUE(face.innerLoops.empty());
+        const auto at = hz::topo::faceVertices(&face);
+        ASSERT_EQ(at.size(), 3u);
+        const Vec3 a = at[1]->point - at[0]->point, b = at[2]->point - at[0]->point;
+        covered += 0.5 * (a.x * b.y - a.y * b.x);
+        ++triangles;
+    }
+    EXPECT_EQ(triangles, 8);
+    EXPECT_NEAR(covered, 96.0, 1e-9) << "all of it but the hole, and none of it twice";
+}
+
+// One whose outline crosses itself as the plane nearest it shows it bounds nothing that could be
+// divided: it is said which, and why.
+TEST(FlatFacesTest, AFacetWhoseOutlineCrossesItselfIsRefused) {
+    const auto facets = holedPlate(4, 6);
+    ASSERT_NE(facets, nullptr);
+    cornerAt(*facets, {6, 6, 10}).point = {12, 5, 10.5};  // its hole reaches out of it
+    std::string problem;
     EXPECT_EQ(flatFaced(*facets, &problem), nullptr);
-    EXPECT_EQ(problem, "face plate/cap_top: it is not flat, and has a hole in it");
+    EXPECT_EQ(problem.rfind("face plate/cap_top: it is not flat, and cannot be divided: ", 0), 0u)
+        << problem;
+}
+
+namespace {
+
+/// A cylinder of radius 5 and height 20 in flat faces, as an import that is not exact is: read from
+/// a file, whose faces have B-splines to be cut on.
+hz::model::exact::FlatForm flatCylinder() {
+    const auto cylinder = hz::model::exact::makeCylinder({}, 5.0, 20.0);
+    const auto read = hz::io::StepFormat::fromString(hz::io::StepFormat::toString({&*cylinder}));
+    EXPECT_EQ(read.size(), 1u) << hz::io::StepFormat::lastError();
+    if (read.size() != 1) return {};
+    return hz::model::exact::flatForm(*read.front(),
+                                      [](Solid& of) { hz::model::nameEdgesLogically(of); });
+}
+
+}  // namespace
+
+// What an import that is not exact becomes: its round faces in facets, by their names, each knowing
+// the round face it stands for, and so do the edges between; and the solid is clean.
+TEST(FlatFacesTest, ABodyAsReadBecomesFlatFacesThatKnowWhatTheyStandFor) {
+    const auto form = flatCylinder();
+    ASSERT_NE(form.solid, nullptr) << form.problem;
+    EXPECT_EQ(form.problem, "");
+    expectFlat(*form.solid);
+    int round = 0;
+    for (const auto& face : form.solid->faces()) {
+        EXPECT_EQ(face.surface, nullptr) << "its plane is all it lies on";
+        if (face.analyticSurface == nullptr) continue;
+        ++round;
+        const auto frame = hz::model::MateGeometry::frameForFace(face);
+        ASSERT_TRUE(frame);
+        EXPECT_EQ(frame->kind, hz::model::MateFrameKind::Cylindrical);
+        EXPECT_NEAR(frame->radius, 5.0, 1e-9);
+    }
+    EXPECT_GT(round, 8);
+}
+
+// A cut, a fillet and a shell make its faces anew: those left of the round ones know them still.
+TEST(FlatFacesTest, FacesAnOperationMakesAnewKnowWhatTheyStandFor) {
+    const auto form = flatCylinder();
+    ASSERT_NE(form.solid, nullptr) << form.problem;
+    const auto roundOf = [](const Solid& solid) {
+        std::set<std::string> names;
+        for (const auto& face : solid.faces()) {
+            if (face.analyticSurface == nullptr) continue;
+            names.insert(hz::model::withoutPiece(face.topoId.tag()));
+        }
+        return names;
+    };
+    const auto before = roundOf(*form.solid);
+    ASSERT_GT(before.size(), 8u);
+    const auto slot =
+        hz::boolean_cases::renamed(hz::model::exact::makeBlock({-1, -20, 8}, {1, 20, 12}), "slot");
+    const auto cut =
+        hz::model::exact::combine(*form.solid, *slot, hz::model::BooleanType::Subtract);
+    ASSERT_EQ(cut.outcome, hz::model::exact::BooleanOutcome::Made) << cut.reason;
+    ASSERT_EQ(cut.bodies.size(), 1u);
+    EXPECT_EQ(roundOf(*cut.bodies.front()), before);
+    EXPECT_GT(cut.bodies.front()->faceCount(), form.solid->faceCount() + 4) << "some in two";
+    const auto chordsOf = [](const Solid& solid) {
+        std::set<std::string> names;
+        for (const auto& edge : solid.edges()) {
+            if (edge.analyticCurve != nullptr) names.insert(edge.topoId.tag());
+        }
+        return names;
+    };
+    ASSERT_GT(chordsOf(*form.solid).size(), 16u);
+    EXPECT_EQ(chordsOf(*cut.bodies.front()), chordsOf(*form.solid));
+
+    hz::topo::TopologyID top;
+    for (const auto& face : form.solid->faces()) {
+        if (face.exactSurface->normal(0, 0).z * (face.reversed ? -1.0 : 1.0) > 0.5) {
+            top = face.topoId;
+        }
+    }
+    const auto shelled = hz::model::exact::shell(*form.solid, 1.0, {top}, "shell_1");
+    ASSERT_EQ(shelled.outcome, hz::model::exact::BooleanOutcome::Made) << shelled.reason;
+    EXPECT_EQ(roundOf(*shelled.bodies.front()), before);
 }

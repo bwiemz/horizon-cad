@@ -135,7 +135,7 @@ std::optional<MateFrame> MateGeometry::exactFrame(const topo::Face& face) {
 }
 
 std::optional<MateFrame> MateGeometry::frameForFace(const topo::Face& face) {
-    if (face.exactSurface) return exactFrame(face);
+    if (face.exactSurface && !face.analyticSurface) return exactFrame(face);
     // Prefer the ideal surface the face approximates over its carrier.
     // Curved primitives are faceted, so a lateral facet's carrier is a plane
     // and would yield a planar mate frame; the analytic surface is what lets
@@ -377,9 +377,11 @@ std::optional<MateFrame> MateGeometry::frameForEdge(const topo::Solid& solid,
 
 std::optional<MateFrame> MateGeometry::frameForEdges(const std::vector<const topo::Edge*>& edges) {
     if (edges.empty()) return std::nullopt;
+    // One that is a chord is no line of its own.
     const auto allAre = [&edges](const auto& is) {
         return std::all_of(edges.begin(), edges.end(), [&is](const topo::Edge* e) {
-            return e->exactCurve != nullptr && is(e->exactCurve->kind());
+            return e->exactCurve != nullptr && e->analyticCurve == nullptr &&
+                   is(e->exactCurve->kind());
         });
     };
     if (allAre([](geo::CurveKind kind) { return kind == geo::CurveKind::Line; }) ||
@@ -391,7 +393,7 @@ std::optional<MateFrame> MateGeometry::frameForEdges(const std::vector<const top
     std::vector<Vec3> points;
     for (const topo::Edge* e : edges) {
         points.push_back(e->halfEdge->origin->point);
-        if (e->exactCurve) {
+        if (e->exactCurve && e->exactCurve->kind() != geo::CurveKind::Line) {
             constexpr int kParts = 8;
             for (int k = 1; k < kParts; ++k) {
                 points.push_back(e->exactCurve->evaluate(

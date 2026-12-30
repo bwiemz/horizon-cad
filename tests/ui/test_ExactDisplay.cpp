@@ -190,10 +190,11 @@ void expectOnTheCylinder(const hz::geo::MeshData& mesh, double within) {
     }
 }
 
-/// A part saved before stage 2 whose body's STEP is not exact, written into @p dir: a box with one
-/// corner raised off its planes, kept as it was. Opened, it is shown from its facets.
-QString writeOldPart(const QTemporaryDir& dir) {
-    auto body = hz::in_facets::body();
+/// An old part with a body that is not all that its file says, written into @p dir and kept as it
+/// was: with @p flat a box with one corner raised off its planes, which opened is in flat faces;
+/// else a box whose cavity is not in it, which no solid is, and which is shown from its facets.
+QString writeOldPart(const QTemporaryDir& dir, bool flat = false) {
+    auto body = flat ? hz::in_facets::flatBody() : hz::in_facets::body();
     if (!body) return {};
     Document old;
     old.setType(hz::doc::DocumentType::Part);
@@ -221,7 +222,8 @@ public:
         return {};
     }
     static constexpr const char* kWords[] = {"Shown from facets", "Exact form not checked",
-                                             "Exact form disagrees with its facets"};
+                                             "Exact form disagrees with its facets",
+                                             "Imported in flat faces"};
 };
 
 }  // namespace
@@ -539,7 +541,7 @@ TEST(ExactDisplay, FeaturesAfterAnImportAreDrawnExactlyUntilOneIsFacets) {
     EXPECT_EQ(w.tessellations(), 0u) << "the build's own mesh";
 
     part.undoStack().push(std::make_unique<hz::doc::AddFeatureCommand>(
-        part, hz::in_facets::imported(Vec3(80, 0, 0)), nullptr));
+        part, hz::in_facets::importedInFacetsAlone(Vec3(80, 0, 0)), nullptr));
     trigger(w, "action_undo");  // the window builds after an undo, and a redo, of its own
     trigger(w, "action_redo");
     settle(w);
@@ -563,7 +565,7 @@ TEST(ExactDisplay, FeaturesAfterAnImportAreDrawnExactlyUntilOneIsFacets) {
 }
 
 // A part whose imports would give it a counterpart, but cannot, says why on the status line; the
-// note goes with its part. Here a part saved before stage 2 whose body's STEP is not exact.
+// note goes with its part. Here an old part whose body has a cavity that is not in it.
 // (Re-baselined for Task 10: the note is a kind and its detail; the tooltip is the detail, which
 // no longer begins with the kind's words.)
 TEST(ExactDisplay, WhyAPartIsShownFromFacetsIsOnTheStatusLine) {
@@ -595,6 +597,42 @@ TEST(ExactDisplay, WhyAPartIsShownFromFacetsIsOnTheStatusLine) {
     EXPECT_TRUE(note->isHidden());
 }
 
+// Stage 7, Task 13: one whose import could not be read exactly is shown as the exact flat faces it
+// is, and the status line says so, and why; and so does Mass Properties, which measures those.
+TEST(ExactDisplay, AnImportInFlatFacesSaysSo) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const QString oldPath = writeOldPart(dir, /*flat=*/true);
+    ASSERT_FALSE(oldPath.isEmpty());
+
+    MainWindow w;
+    w.setRebuildMode(MainWindow::RebuildMode::Never);
+    auto* note = w.findChild<QLabel*>(QStringLiteral("exactNote"));
+    ASSERT_NE(note, nullptr);
+    ASSERT_TRUE(w.openPath(oldPath));
+    settle(w);
+    ASSERT_NE(w.activeDocument()->exactSolid(), nullptr) << w.activeDocument()->exactNote();
+    EXPECT_EQ(shownMesh(w), w.activeDocument()->exactMesh());
+    EXPECT_FALSE(note->isHidden());
+    EXPECT_EQ(note->text(), QStringLiteral("Imported in flat faces"));
+    EXPECT_EQ(note->toolTip().toStdString(), w.activeDocument()->exactNote());
+    EXPECT_NE(w.activeDocument()->exactNote().find("not exact ("), std::string::npos);
+
+    DialogResponder answer(QMessageBox::Ok, QStringLiteral("Mass Properties"));
+    FormFiller filler(
+        QStringLiteral("Mass Properties"),
+        FormAnswers().choose(QStringLiteral("material"), QStringLiteral("None (volume only)")));
+    trigger(w, "action_mass_properties");
+    ASSERT_TRUE(answer.seen());
+    const std::string text = answer.text().toStdString();
+    EXPECT_NE(text.find("could not be read exactly: it is measured as it is here, in flat faces."),
+              std::string::npos)
+        << text;
+    EXPECT_NE(text.find("Exact (integrated on its faces as they were imported):"),
+              std::string::npos)
+        << text;
+}
+
 // Task 10: the status line says the kind of note in the window's own words, through tr(), for
 // each kind; nothing it shows is English built in the document. Its tooltip is the note's detail,
 // the technical reason. Under a catalog that translates those words, the line shows them
@@ -612,6 +650,7 @@ TEST(ExactDisplay, TheNoteIsTranslatable) {
         {ExactNoteKind::ShownFromFacets, "Shown from facets"},
         {ExactNoteKind::NotChecked, "Exact form not checked"},
         {ExactNoteKind::Disagrees, "Exact form disagrees with its facets"},
+        {ExactNoteKind::ImportedInFlatFaces, "Imported in flat faces"},
     };
     for (const auto& kind : kinds) {
         EXPECT_EQ(MainWindow::exactNoteText(kind.first), MarkingCatalog::marked(kind.second))

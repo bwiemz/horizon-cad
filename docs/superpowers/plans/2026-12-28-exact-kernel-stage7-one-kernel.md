@@ -351,13 +351,13 @@ std::unique_ptr<topo::Solid> sweep(const std::vector<std::shared_ptr<draft::Draf
 
 ### Task 13: Flat bodies, the other readers, and part 2's gate
 
-- [ ] Failing tests: a STEP file with one face that cannot be read exactly; interference, mass, a pattern and an export of it.
-- [ ] Such an import becomes a body of exact flat faces, one for each facet, with today's names so that references hold. A facet whose corners are not in one plane is divided into triangles. The report says which face it was, and why.
-- [ ] Interference, mass properties, the simulation's mesher and assembly exports read the exact part only.
+- [x] Failing tests: a STEP file with one face that cannot be read exactly; interference, mass, a pattern and an export of it.
+- [x] Such an import becomes a body of exact flat faces, one for each facet, with today's names so that references hold. A facet whose corners are not in one plane is divided into triangles. The report says which face it was, and why.
+- [x] Interference, mass properties, the simulation's mesher and assembly exports read the exact part only.
 - [ ] Budgets: a cut in 4,000 flat faces 250 ms.
-- [ ] A search for anything that still asks for facets finds the build alone.
+- [x] A search for anything that still asks for facets finds the build alone.
 - [ ] Second readers over Tasks 9 to 13.
-- [ ] Commit: `feat(fileio): every import has exact faces`.
+- [x] Commit: `feat(fileio): every import has exact faces`.
 
 ---
 
@@ -462,3 +462,8 @@ The first four change what a user sees, or what an old file means. The owner agr
 26. **A highlight is what is drawn** (Task 12). Since stage 1 the highlight of a round face was made of its facets, because the commands worked on those. They work on the face now, so it is the face's own triangles, and the stencil and the second set of triangles go.
 27. **The way an axis points** (Task 12). The axis of a round face was worked out from its facets and pointed either way along itself, as they fell. It points as the surface's own does now. An angle mate of an older assembly measures the same angle from the other side where that turned it round, so it is changed to that when the file opens, and the parts stay where they were.
 28. **Two rims between the same two faces** (Task 12). A hole through a pipe leaves two edges of one name. They are listed as two edges of two faces and take a fillet together, and projecting them is refused as before, since they are not one curve.
+29. **What comes in as flat faces** (Task 13). A body with one face that cannot be read exactly is flat faces throughout, cut at 32 steps a turn as before stage 2 and with the names it had then. A face whose corners are not in one plane is divided into triangles. An exact body's edges may lie a thousandth of its size off their surfaces; one in flat faces may have them a hundredth off, or the bodies with the largest gaps would be left out, which are most of those this is for. A round face that cannot be cut where it is, or a face that crosses itself, still leaves its body out of an import, with both reasons. A part saved with a round face that cannot be cut has had it flat between its edges ever since, and keeps that shape, as flat faces with a note. The size is that of the body's edges, not of its corners, of which a cylinder has two.
+30. **A flat face knows its round one** (Task 13). A mate, a dimension or a hole's callout on a facet read the axis and the radius of the round face it stood for, so the flat faces say so too, and what an operation makes of them does. A sketch is not started on one, and a drawing leaves out the lines between two that stand for one face. Measures and exports are of the flat faces as they are, and Mass Properties and the status bar say so.
+31. **Interference by exact faces alone** (Task 13). A part in facets is checked as its flat faces. A flat across a hole stands a little inside it, so an exact pin of the hole's size is now said to clash with an import in flat faces, by the slivers between them. It was so before wherever the two were not cut at the same places.
+32. **Old parts with such a body** (Task 13). Up to format 35 such an import left the whole part in facets. The part is exact now, so its blends, shells and drafts are read as those of any part that was in facets then: the names they hold are changed to today's, and the file's report says what is round now.
+33. **A facet that is a face** (Task 13). A name `<face>/facet:<k>` meant a piece of a round face wherever it was met. Now it may be a face of the body itself. The numbering of facets after a cut and the check of a part against its facets look for a face of the whole name first. Both had refused every part with such a body, and left it in facets with nothing but a note.

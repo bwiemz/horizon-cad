@@ -52,7 +52,12 @@ struct FacetedSolid {
 /// any plane) there is no solid, and the error names it: `face <tag> has no
 /// surface to facet`, or for an exact surface `face <tag> has no NURBS
 /// carrier to facet on` (facetExact facets it).
-FacetedSolid facetCurved(const topo::Solid& exact, double maxAngle = math::kTwoPi / 32.0);
+///
+/// An edge lies on the surfaces of its faces to within what other systems leave (about 5e-5 of a
+/// surface's size), or to within @p offOfSize of the size of @p exact where that is more: a round
+/// face with one further off is its outline.
+FacetedSolid facetCurved(const topo::Solid& exact, double maxAngle = math::kTwoPi / 32.0,
+                         double offOfSize = 0.0);
 
 /// The bridge (stage 3): @p exact, whose faces carry exact geometry
 /// (topo::Face::exactSurface, pcurves, topo::Edge::exactCurve) and no NURBS

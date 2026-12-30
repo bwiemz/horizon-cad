@@ -23,6 +23,11 @@
 #include "horizon/math/Vec3.h"
 #include "horizon/modeling/BooleanOp.h"
 #include "horizon/modeling/ExactBoolean.h"
+#include "horizon/modeling/ExactPrimitives.h"
+#include "horizon/modeling/FacetResolution.h"
+#include "horizon/modeling/Faceting.h"
+#include "horizon/modeling/FlatFaces.h"
+#include "horizon/modeling/Naming.h"
 #include "horizon/topology/Solid.h"
 
 using namespace hz::boolean_cases;
@@ -122,4 +127,27 @@ TEST(ExactBooleanBench, DISABLED_APlateLessAHundredPins) {
     expectWithin("a plate less 100 pins as one tool",
                  milliseconds([&] { (void)exact::combine(*plate, *pins, BooleanType::Subtract); }),
                  60);
+}
+
+TEST(ExactBooleanBench, DISABLED_ACutInFourThousandFlatFaces) {
+    // As an import that could not be read exactly is (stage 7, Task 13).
+    hz::model::FacetResolution fine;
+    fine.segmentsPerTurn = 90;
+    const auto facets = hz::model::facetExact(*renamed(exact::makeSphere({}, 20.0), "ball"), fine);
+    ASSERT_NE(facets.solid, nullptr) << facets.error;
+    hz::model::nameEdgesLogically(*facets.solid);
+    const SolidPtr ball = exact::flatFaced(*facets.solid);
+    ASSERT_NE(ball, nullptr);
+    ASSERT_GE(ball->faces().size(), 4000U);
+    const SolidPtr drill = renamed(pin(Vec3(3, 2, -30), 4.0, 60.0), "drill");
+    const SolidPtr half = renamed(block({5, -30, -30}, {30, 30, 30}), "half");
+    for (const auto& [name, tool] : {std::pair{"a hole through a ball of 4,000 flat faces", &drill},
+                                     std::pair{"a side off a ball of 4,000 flat faces", &half}}) {
+        ASSERT_EQ(exact::combine(*ball, **tool, BooleanType::Subtract).outcome,
+                  BooleanOutcome::Made);
+        const auto& by = **tool;
+        expectWithin(
+            name, milliseconds([&] { (void)exact::combine(*ball, by, BooleanType::Subtract); }, 5),
+            250);
+    }
 }

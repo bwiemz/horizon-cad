@@ -3,8 +3,11 @@
 // Facets as exact flat faces, for what has no exact form of its own: an import with a face that
 // could not be read, or a solid that was made in facets.
 
+#include <cstddef>
+#include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace hz::topo {
 class Solid;
@@ -19,9 +22,36 @@ bool hasExactForm(const topo::Solid& solid);
 /// corners, whatever exact form it had, named as it is, facing out.
 ///
 /// A facet whose corners are farther than the model's resolution from one plane is divided into
-/// triangles: `<facet>/piece:<k>` where it is itself a facet of a face, else `<face>/facet:<k>`,
-/// and each line between two of them `<face>/seam:<n>`. Null, with the face and why in @p problem,
-/// where one with a hole in it is not flat, or a facet has no corners. Never throws.
+/// triangles, with what holes it has: `<facet>/piece:<k>` where it is itself a facet of a face,
+/// else `<face>/facet:<k>`, and each line between two of them `<face>/seam:<n>`. A facet keeps what
+/// it says of the round face it stands for (topo::Face::analyticSurface), and so do its parts.
+/// Null, with the face and why in @p problem, where a facet that is not flat crosses itself as it
+/// is seen square on, or one has no corners. Never throws.
 std::unique_ptr<topo::Solid> flatFaced(const topo::Solid& facets, std::string* problem = nullptr);
+
+/// Tells each flat face of @p made what round face it stands for (topo::Face::analyticSurface), and
+/// each of its edges what curve (topo::Edge::analyticCurve), as the one of its name in @p from
+/// does, which it is one of or a piece of: an operation makes its faces and edges anew. Most have
+/// none that stands for another, and then there is nothing to do.
+void keepRounds(topo::Solid& made, const std::vector<const topo::Solid*>& from);
+
+/// What flatForm() gives.
+struct FlatForm {
+    std::unique_ptr<topo::Solid> solid;  ///< null where there is none, and problem says why
+    std::string problem;
+    /// How many of its round faces could not be cut where they are, and are flat across their
+    /// outline: these may be far from what was read.
+    std::size_t outlined = 0;
+    /// Whether what was read faces into itself, by the way its loops go round, and was turned.
+    bool turned = false;
+};
+
+/// @p read in flat faces: a solid as a file described it, on B-spline carriers
+/// (topo::Face::surface, topo::Edge::curve), for which no exact form could be made. Each of its
+/// round faces is cut at 32 steps a turn (model::facetCurved), `<face>/facet:<k>`, @p nameEdges
+/// names the edges, and the facets are made exact as flatFaced() does it. An edge that is off its
+/// face's surface by up to a hundredth of the solid's size bounds the flats as it is. What comes of
+/// it holds together and faces out (model::checkExact), or there is none. Never throws.
+FlatForm flatForm(const topo::Solid& read, const std::function<void(topo::Solid&)>& nameEdges);
 
 }  // namespace hz::model::exact

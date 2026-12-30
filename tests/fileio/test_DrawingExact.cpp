@@ -106,9 +106,9 @@ std::unique_ptr<PrimitiveFeature> cylinder(int segments = 45) {
 }
 
 /// Adds to @p part a body of its own over the middle of that cylinder, 10 up, that has no exact
-/// form (hz::in_facets), and leaves the part in facets.
+/// form (hz::in_facets::InFacetsAlone), and leaves the part in facets.
 void addStump(Document& part) {
-    auto stump = hz::in_facets::imported(Vec3(-3.5, -5.5, 50.0));
+    auto stump = hz::in_facets::importedInFacetsAlone(Vec3(-3.5, -5.5, 50.0));
     ASSERT_NE(stump, nullptr);
     stump->restoreFeatureID("stump");
     part.featureTree().addFeature(std::move(stump));
@@ -161,6 +161,21 @@ std::vector<std::string> notDrawnOn(const TempFolder& folder, const std::string&
     std::string error;
     EXPECT_TRUE(DrawingDocumentIO::load(sheet, read, drawing, &error)) << error;
     return read.notDrawn;
+}
+
+/// The sheet @p spec describes of @p part, built and in facets; what it did not draw in
+/// @p notDrawn, as load() says it. No file gives such a part.
+Drawing sheetInFacets(const Document& part, const DrawingDocumentSpec& spec,
+                      std::vector<std::string>* notDrawn = nullptr) {
+    EXPECT_NE(part.solid(), nullptr) << part.lastBuildMessage();
+    EXPECT_EQ(part.exactSolid(), nullptr) << "its import leaves the part faceted";
+    if (part.solid() == nullptr) return {};
+    const auto holes = DrawingDocumentIO::holesOf(part);
+    std::vector<std::string> lost;
+    std::vector<std::string> reasons;
+    Drawing drawing = DrawingDocumentIO::build(*part.solid(), spec, &lost, &holes, &reasons);
+    if (notDrawn != nullptr) *notDrawn = DrawingDocumentIO::notDrawnOf(lost, reasons);
+    return drawing;
 }
 
 /// A sheet laid out anew, its four standard views at @p scale (0: the largest that fits).
@@ -463,19 +478,18 @@ TEST(DrawingExact, ComponentsAreDrawnExactly) {
     EXPECT_EQ(spec.views[0].dimensions[1].edge, outlineAt(front, 350.0));
 }
 
-// A part with an import that is in facets has no exact part: it is drawn from its facets, each a
+// A part with a body that is in facets alone has no exact part: it is drawn from its facets, each a
 // flat face. Each view shows the edges, of each kind, that the drawings before the exact ones did
 // of the same part (recorded at a1425dd): the rims' chords and the import's edges, and of the lines
 // between the facets those that are its outlines.
 TEST(DrawingExact, AFacetedPartIsDrawnAsBefore) {
-    const TempFolder folder("faceted");
     Document part;
+    part.setType(hz::doc::DocumentType::Part);
     part.featureTree().addFeature(cylinder(32));
     addStump(part);
-    savePart(folder.file("faceted.hzpart"), part);
-    ASSERT_EQ(part.exactSolid(), nullptr) << "its import leaves the part faceted";
+    ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
 
-    const Drawing drawing = loadSheet(folder, folder.file("faceted.hzpart"), standardSheet(0.0));
+    const Drawing drawing = sheetInFacets(part, standardSheet(0.0));
     ASSERT_EQ(drawing.views.size(), 4u);
     EXPECT_DOUBLE_EQ(drawing.views[0].scale, 1.0);
     // The edges each view draws, by kind: Edge, Tangent, Silhouette (0, 1, 2). Front, Top, Right,
@@ -491,34 +505,34 @@ TEST(DrawingExact, AFacetedPartIsDrawnAsBefore) {
         drawn.push_back(std::move(counts));
     }
     const std::vector<std::map<int, std::size_t>> masters{
-        {{0, 73}, {2, 3}}, {{0, 72}}, {{0, 73}, {2, 2}}, {{0, 76}, {2, 2}}};
+        {{0, 72}, {2, 2}}, {{0, 72}}, {{0, 72}, {2, 2}}, {{0, 76}, {2, 2}}};
     EXPECT_EQ(drawn, masters);
 }
 
 // Such a part's outlines have the names of the lines between its facets, `<face>/seam:<n>`. A
 // length on one is lost, and said to be, once its `segments` are fewer and that line is gone.
 TEST(DrawingExact, ALostOutlineOfAFacetedPartIsSaid) {
-    const TempFolder folder("seam");
-    const std::string path = folder.file("faceted.hzpart");
     Document part;
+    part.setType(hz::doc::DocumentType::Part);
     part.featureTree().addFeature(cylinder(32));
     addStump(part);
-    savePart(path, part);
-    ASSERT_EQ(part.exactSolid(), nullptr) << "its import leaves the part faceted";
+    ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
 
-    const Drawing drawing = loadSheet(folder, path, standardSheet(1.0));
+    const Drawing drawing = sheetInFacets(part, standardSheet(1.0));
     const std::string outline = outlineAt(viewOf(drawing, StandardView::Front), -50.0);
     EXPECT_EQ(outline, "primitive_1/side/seam:16");
     DrawingDocumentSpec spec;
     spec.views = DrawingDocumentIO::viewsOf(drawing);
     spec.views[0].dimensions.push_back(lengthOn(outline));
-    EXPECT_EQ(notDrawnOn(folder, path, spec), std::vector<std::string>{});
-    ASSERT_EQ(loadSheet(folder, path, spec).views[0].dimensions.size(), 1u);
+    std::vector<std::string> notDrawn;
+    ASSERT_EQ(sheetInFacets(part, spec, &notDrawn).views[0].dimensions.size(), 1u);
+    EXPECT_EQ(notDrawn, std::vector<std::string>{});
 
     ASSERT_TRUE(part.featureTree().feature(0)->setParameter("segments", 8));
-    savePart(path, part);
-    ASSERT_EQ(part.exactSolid(), nullptr);
-    EXPECT_EQ(notDrawnOn(folder, path, spec),
+    part.featureTree().markChanged();
+    ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
+    EXPECT_TRUE(sheetInFacets(part, spec, &notDrawn).views[0].dimensions.empty());
+    EXPECT_EQ(notDrawn,
               std::vector<std::string>{"view 1: a length on an outline of primitive_1/side that is "
                                        "not there now: place it again"});
 }
@@ -758,6 +772,63 @@ TEST(DrawingExact, ASectionIsCutFromTheExactFaces) {
     }
 }
 
+// A round body whose import could not be read exactly is in flat faces, and a sheet draws it by
+// those: its rims by their chords, and of the lines between the flats only its two outlines, since
+// they stand for one round side. A section across it is what the flats enclose.
+TEST(DrawingExact, AnImportInFlatFacesIsDrawnWithoutTheLinesBetweenThem) {
+    const TempFolder folder("flats");
+    const std::string path = folder.file("flats.hzpart");
+    Document part;
+    auto cylinder = hz::in_facets::importedCylinder();
+    ASSERT_NE(cylinder, nullptr);
+    part.featureTree().addFeature(std::move(cylinder));
+    savePart(path, part);
+    ASSERT_NE(part.exactSolid(), nullptr) << part.exactNote();
+    const auto flats = part.exactSolid()->faceCount() - 2;
+
+    DrawingDocumentSpec spec;
+    spec.views = DrawingDocumentIO::viewsOf(loadSheet(folder, path, standardSheet(10.0)));
+    DrawingViewSpec section;
+    section.role = hz::model::ViewRole::Section;
+    section.label = "A";
+    section.source = 0;
+    section.projection.origin = Vec3(0, 0, 1);
+    section.projection.dir = Vec3(0, 0, -1);
+    section.projection.up = Vec3(0, 1, 0);
+    section.placement = {300, 200};
+    section.scale = 10.0;
+    spec.views.push_back(section);
+    const Drawing drawing = loadSheet(folder, path, spec);
+    ASSERT_EQ(drawing.views.size(), 5u);
+
+    std::vector<double> upright;
+    for (const ProjectedEdge& e : viewOf(drawing, StandardView::Front).edges) {
+        EXPECT_EQ(e.curve, nullptr);
+        if (std::abs(e.a.x - e.b.x) < 1e-9 && !e.covered) upright.push_back(e.a.x);
+    }
+    std::sort(upright.begin(), upright.end());
+    ASSERT_EQ(upright.size(), 2u) << "its left and its right";
+    EXPECT_NEAR(upright[0], -1.0, 5e-3);
+    EXPECT_NEAR(upright[1], 1.0, 5e-3);
+    std::size_t seen = 0;
+    for (const ProjectedEdge& e : viewOf(drawing, StandardView::Top).edges) {
+        if (e.visibility == ProjectedEdge::Visibility::Visible) ++seen;
+        EXPECT_NEAR(e.a.length(), 1.0, 1e-9);
+        EXPECT_NEAR(e.b.length(), 1.0, 1e-9);
+    }
+    EXPECT_EQ(seen, flats) << "its rim, a line to a flat";
+    std::size_t cut = 0;
+    for (const ProjectedEdge& e : drawing.views[4].edges) cut += e.onCut ? 1 : 0;
+    EXPECT_EQ(cut, flats);
+    EXPECT_GT(drawing.views[4].sectionHatch.size(), 2u);
+    for (const auto& [a, b] : drawing.views[4].sectionHatch) {
+        for (const Vec2& end : {a, b}) {
+            EXPECT_GT(end.length(), 0.995);
+            EXPECT_LT(end.length(), 1.0 + 1e-9);
+        }
+    }
+}
+
 // A dimension on a cylinder's outline, its height, is there at every scale, and after the cylinder
 // is made taller and wider: it reads what the part is.
 TEST(DrawingExact, ADimensionOnAnOutlineFollowsTheScaleAndTheSize) {
@@ -903,7 +974,7 @@ TEST(DrawingExact, ASheetAtAMillionToOneIsDrawnLikeAnyOther) {
 
 // A sheet calls the part's edges what the part does, exact or in facets: a length on a copy of a
 // boss, placed while the part was exact, is there still after a chamfer elsewhere, and when an
-// import beside leaves the part in facets. The sheet named a copy's edges after the faces beside
+// body beside leaves the part in facets. The sheet named a copy's edges after the faces beside
 // them, as the part's facets do not, and the length was lost.
 TEST(DrawingExact, ALengthOnACopyOutlivesAChamferAndAnImportElsewhere) {
     const TempFolder folder("copies");
@@ -942,22 +1013,20 @@ TEST(DrawingExact, ALengthOnACopyOutlivesAChamferAndAnImportElsewhere) {
     }
     const std::string copy = "boss/edge:front|top/row:2";
     spec.views.front().dimensions.push_back({copy, hz::io::DrawingDimensionSpec::Kind::Length});
-    const auto lengthOfCopy = [&folder, &path, &spec, &copy] {
-        const Drawing drawing = loadSheet(folder, path, spec);
+    const auto lengthOfCopy = [&copy](const Drawing& drawing) {
         for (const auto& dimension : drawing.views.front().dimensions) {
             if (hz::model::logicalEdge(dimension.edge.tag()) == copy) return dimension.value;
         }
         return 0.0;
     };
-    EXPECT_NEAR(lengthOfCopy(), 12.0, 1e-9);
+    EXPECT_NEAR(lengthOfCopy(loadSheet(folder, path, spec)), 12.0, 1e-9);
     part.featureTree().addFeature(std::make_unique<hz::doc::ChamferFeature>(
         std::vector<hz::topo::TopologyID>{hz::topo::TopologyID::fromTag("plate/edge:left|top")},
         1.0));
     savePart(path, part);
     ASSERT_NE(part.exactSolid(), nullptr);
-    EXPECT_NEAR(lengthOfCopy(), 12.0, 1e-9);
+    EXPECT_NEAR(lengthOfCopy(loadSheet(folder, path, spec)), 12.0, 1e-9);
     addStump(part);
-    savePart(path, part);
-    ASSERT_EQ(part.exactSolid(), nullptr);
-    EXPECT_NEAR(lengthOfCopy(), 12.0, 1e-9);
+    ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
+    EXPECT_NEAR(lengthOfCopy(sheetInFacets(part, spec)), 12.0, 1e-9);
 }

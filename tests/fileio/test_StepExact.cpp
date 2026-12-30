@@ -505,18 +505,18 @@ TEST(StepExact, RimsAtTheLimitAreWithinItOrBeyondIt) {
             const double surfaceRadius = 1.0 + limit * (1.0 + k * 1e-13);
             const std::string what =
                 std::string(band ? "band" : "seamed") + ", surface " + real(surfaceRadius);
+            ImportReport report;
             const auto solids =
-                StepFormat::fromString(cylinderWithRimsOff({}, 1.0, surfaceRadius, band), nullptr,
+                StepFormat::fromString(cylinderWithRimsOff({}, 1.0, surfaceRadius, band), &report,
                                        nullptr, inMillimetres());
-            if (solids.size() == 1) {
+            ASSERT_EQ(solids.size(), 1u) << what << ": " << StepFormat::lastError();
+            if (topo::hasExactFaces(*solids[0])) {
                 ++within;
                 EXPECT_EQ(firstIssue(*solids[0]), "") << what;
                 EXPECT_LE(largestEdgeTolerance(*solids[0]), limit * (1.0 + 1e-12)) << what;
             } else {
-                ++beyond;
-                EXPECT_NE(StepFormat::lastError().find("beyond the limit of 0.00346"),
-                          std::string::npos)
-                    << what << ": " << StepFormat::lastError();
+                ++beyond;  // in flat faces
+                EXPECT_TRUE(anySays(report.approximated, "beyond the limit of 0.00346")) << what;
             }
         }
     }
@@ -579,8 +579,11 @@ TEST(StepExact, ABodyKeptAsItWasIsTheFilesWhateverTheExactPassDidBeforeItFailed)
     };
     for (const Case& c : cases) {
         SCOPED_TRACE(c.what);
-        EXPECT_TRUE(StepFormat::fromString(c.text, nullptr, nullptr, inMillimetres()).empty())
-            << "a STEP import leaves it out";
+        ImportReport imported;
+        const auto flat = StepFormat::fromString(c.text, &imported, nullptr, inMillimetres());
+        ASSERT_EQ(flat.size(), 1u) << StepFormat::lastError();
+        EXPECT_FALSE(topo::hasExactFaces(*flat[0])) << "a STEP import has it in flat faces";
+        EXPECT_EQ(imported.approximated.size(), 1u);
         hz::io::StepReadOptions keep = inMillimetres();
         keep.keepWhenNotExact = true;
         ImportReport report;
@@ -726,9 +729,10 @@ TEST(StepExact, AVoidShellIsInward) {
 }
 
 // A side whose rims lie a hundredth off its cylinder, in a file of a micrometre's uncertainty,
-// cannot be made exact: that solid is left out and the report says why, and nothing faceted
-// comes in for it. The file's other solid still comes in.
-TEST(StepExact, ASolidThatCannotBeMadeExactIsLeftOutWithWhy) {
+// cannot be made exact: that solid comes in without an exact form, to be built in flat faces
+// (stage 7, Task 13: test_FlatImports), and the report says so and why. The file's other solid
+// comes in exact, as if it were alone.
+TEST(StepExact, ASolidThatCannotBeMadeExactComesInFlatAndSaysWhy) {
     const std::string off =
         replaced(externalStyleCylinder(), "#20 = CYLINDRICAL_SURFACE('',#19,1.);",
                  "#20 = CYLINDRICAL_SURFACE('',#19,1.01);");
@@ -736,11 +740,14 @@ TEST(StepExact, ASolidThatCannotBeMadeExactIsLeftOutWithWhy) {
         withEntities(off, renumbered(externalStyleCylinder(), 1000) + millimetresWithin("1.E-6"));
     ImportReport report;
     const auto solids = StepFormat::fromString(text, &report);
-    ASSERT_EQ(solids.size(), 1u) << StepFormat::lastError();
-    EXPECT_EQ(firstIssue(*solids[0]), "") << "the other one comes in exact";
-    ASSERT_EQ(report.skipped.size(), 1u);
-    const std::string& why = report.skipped.front();
-    EXPECT_EQ(why.rfind("solid 1: ", 0), 0u) << why;
+    ASSERT_EQ(solids.size(), 2u) << StepFormat::lastError();
+    EXPECT_FALSE(topo::hasExactFaces(*solids[0]));
+    EXPECT_TRUE(topo::hasExactFaces(*solids[1]));
+    EXPECT_EQ(firstIssue(*solids[1]), "") << "the other one comes in exact";
+    EXPECT_TRUE(report.skipped.empty()) << report.skipped.front();
+    ASSERT_EQ(report.approximated.size(), 1u);
+    const std::string& why = report.approximated.front();
+    EXPECT_EQ(why.rfind("solid 1: in ", 0), 0u) << why;
     EXPECT_NE(why.find("beyond the limit"), std::string::npos) << "and says why: " << why;
 }
 
@@ -1504,14 +1511,17 @@ TEST(StepExact, ABandComesInExact) {
 // tolerance grown from the file is. Rims 0.003 off a cylinder of radius 1.003 (within the limit
 // of 0.00346), the top rim's vertex 0.005 rad round from the bottom's: within its joins' allowance
 // of the seam's line, so the seam joins it there, and passes 0.0058 from it.
-TEST(StepExact, ASeamPastTheLimitLeavesItsSolidOut) {
+TEST(StepExact, ASeamPastTheLimitLeavesItsSolidInFlatFaces) {
     const std::string text =
         replaced(bandCylinder("1.003"), "#12 = CARTESIAN_POINT('',(1.,0.,2.));",
                  "#12 = CARTESIAN_POINT('',(0.99998750002604,0.00499997916669,2.));");
     ImportReport report;
-    EXPECT_TRUE(StepFormat::fromString(text, &report, nullptr, inMillimetres()).empty());
-    const std::string& why = StepFormat::lastError();
-    EXPECT_NE(why.find("its seam passes 0.00584 from a vertex it joins, beyond the limit of "
+    EXPECT_EQ(StepFormat::fromString(text, &report, nullptr, inMillimetres()).size(), 1u)
+        << StepFormat::lastError();
+    ASSERT_EQ(report.approximated.size(), 1u);
+    const std::string& why = report.approximated.front();
+    EXPECT_NE(why.find("since it could not be made exact: its seam passes 0.00584 from a vertex it "
+                       "joins, beyond the limit of "
                        "0.00346 (a thousandth of the solid's size) (face #27"),
               std::string::npos)
         << why;

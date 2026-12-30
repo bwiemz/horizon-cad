@@ -15,6 +15,7 @@ add_executable(hz_fileio_tests
     test_StepFixtures.cpp
     test_StepFidelity.cpp
     test_StepCurved.cpp
+    test_FlatImports.cpp
     test_StepExact.cpp
     test_StepPcurves.cpp
     test_BlendReaders.cpp

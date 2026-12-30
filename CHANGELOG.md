@@ -19,6 +19,18 @@ work, not "post-1.0".
 
 ## Unreleased — Toward a beta
 
+- **Every import has exact faces.** A STEP body with a face that cannot be read
+  exactly comes in with flat faces throughout, and the import's report says
+  which face it was and why. It used to be left out. A part saved with such a
+  body was in facets altogether; now it is exact like any other, and so is all
+  that is done to it after: a cut, a pattern, a drawing or a STEP file. While
+  the body is in the part, the status bar says "Imported in flat faces", and
+  Mass Properties says that it measures those. A mate still finds the axis of a
+  round face that came in flat. A body is left out only where no flat faces
+  would bound it either.
+- **Interference on true shapes alone.** An assembly with a part in facets
+  checked all that it touched by facets. It is checked by its own flat faces
+  now, and every other part by its true ones.
 - **Ellipses and splines in profiles.** Extrude, revolve, sweep and loft take
   a profile with ellipses, parts of them, and splines, alone or among lines and
   arcs. Each sweeps one true surface, or one from corner to corner where a

@@ -1,14 +1,17 @@
 #include "horizon/modeling/FlatFaces.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <exception>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
 
+#include "horizon/geometry/Triangulate2D.h"
 #include "horizon/geometry/curves/AnalyticCurves.h"
 #include "horizon/geometry/curves/Line2D.h"
 #include "horizon/geometry/surfaces/AnalyticSurfaces.h"
@@ -17,9 +20,13 @@
 #include "horizon/math/ModelTolerance.h"
 #include "horizon/math/Vec2.h"
 #include "horizon/math/Vec3.h"
+#include "horizon/modeling/ExactCheck.h"
+#include "horizon/modeling/Faceting.h"
+#include "horizon/modeling/HoleCallout.h"
 #include "horizon/modeling/Naming.h"
 #include "horizon/modeling/Pattern.h"
-#include "horizon/topology/EulerOps.h"
+#include "horizon/topology/ExactTolerance.h"
+#include "horizon/topology/ExactValidator.h"
 #include "horizon/topology/HalfEdge.h"
 #include "horizon/topology/Queries.h"
 #include "horizon/topology/Solid.h"
@@ -81,73 +88,141 @@ double farthestFrom(const geo::Frame& plane, const std::vector<topo::HalfEdge*>&
     return far;
 }
 
-/// Twice the area of a triangle, positive where it turns to the left.
-double turn(const Vec2& a, const Vec2& b, const Vec2& c) {
-    return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
-}
-
-/// A facet that is not flat, cut into triangles one corner at a time.
+/// A face that is not flat, cut into triangles between its corners.
 class Divider {
 public:
     explicit Divider(topo::Solid& solid) : solid_(solid) {
         for (const topo::Edge& edge : solid.edges()) names_.insert(edge.topoId.tag());
     }
 
-    /// Divides @p face, whose corners @p plane shows in order; the triangles, @p face the last.
-    std::vector<topo::Face*> divide(topo::Face& face, const geo::Frame& plane) {
+    /// Divides @p face, whose loops @p plane shows, with what holes it has. The triangles, @p face
+    /// the first of them; none, and why in @p problem, where its loops cross as the plane shows
+    /// them, and it is as it was.
+    std::vector<topo::Face*> divide(topo::Face& face, const geo::Frame& plane,
+                                    std::string& problem) {
+        const std::vector<std::array<std::size_t, 3>> triangles = trianglesOf(face, plane, problem);
+        if (triangles.empty()) return {};
         const std::string whole = face.topoId.tag();
         const std::string logical = logicalFace(whole);
-        std::vector<topo::Face*> made;
-        std::vector<topo::HalfEdge*> ring = ringOf(face.outerLoop);
-        while (ring.size() > 3) {
-            const std::size_t at = earOf(ring, plane);
-            const std::size_t count = ring.size();
-            // The new face has what is from the first to the second: the triangle.
-            const topo::MEFResult cut = topo::euler::makeEdgeFace(
-                solid_, ring[(at + count - 1) % count], ring[(at + 1) % count]);
-            cut.edge->topoId = topo::TopologyID::fromTag(freshSeam(logical));
-            made.push_back(cut.newFace);
-            ring = ringOf(face.outerLoop);
-        }
-        made.push_back(&face);
         const std::string part = logical == whole ? "/facet:" : "/piece:";
-        for (std::size_t k = 0; k < made.size(); ++k) {
-            made[k]->topoId = topo::TopologyID::fromTag(whole + part + std::to_string(k));
+        std::unordered_map<std::uint64_t, topo::HalfEdge*> along;
+        const auto key = [](const topo::Vertex* from, const topo::Vertex* to) {
+            return (static_cast<std::uint64_t>(from->id) << 32U) | to->id;
+        };
+        for (topo::HalfEdge* he : corners_) along[key(he->origin, he->next->origin)] = he;
+        const auto between = [&](topo::Vertex* from, topo::Vertex* to) {
+            const auto found = along.find(key(from, to));
+            if (found != along.end()) return found->second;
+            topo::Edge* edge = solid_.allocEdge();
+            topo::HalfEdge* on = solid_.allocHalfEdge();
+            topo::HalfEdge* back = solid_.allocHalfEdge();
+            on->origin = from;
+            back->origin = to;
+            on->twin = back;
+            back->twin = on;
+            on->edge = back->edge = edge;
+            edge->halfEdge = on;
+            edge->topoId = topo::TopologyID::fromTag(freshSeam(logical));
+            along[key(from, to)] = on;
+            along[key(to, from)] = back;
+            return on;
+        };
+        std::vector<topo::Face*> made;
+        made.reserve(triangles.size());
+        face.innerLoops.clear();
+        for (const std::array<std::size_t, 3>& triangle : triangles) {
+            topo::Face* one = &face;
+            if (!made.empty()) {
+                one = solid_.allocFace();
+                one->outerLoop = solid_.allocWire();
+                one->alsoNamed = face.alsoNamed;
+                one->surface = face.surface;
+                one->analyticSurface = face.analyticSurface;
+                one->shell = face.shell;
+                if (one->shell != nullptr) one->shell->faces.push_back(one);
+            }
+            one->topoId = topo::TopologyID::fromTag(whole + part + std::to_string(made.size()));
+            std::array<topo::HalfEdge*, 3> ring{};
+            for (std::size_t k = 0; k < 3; ++k) {
+                ring[k] =
+                    between(corners_[triangle[k]]->origin, corners_[triangle[(k + 1) % 3]]->origin);
+            }
+            one->outerLoop->halfEdge = ring[0];
+            for (std::size_t k = 0; k < 3; ++k) {
+                ring[k]->next = ring[(k + 1) % 3];
+                ring[k]->prev = ring[(k + 2) % 3];
+                ring[k]->face = one;
+            }
+            made.push_back(one);
         }
         return made;
     }
 
 private:
-    /// A corner that turns to the left with no other in its triangle: the widest there is.
-    static std::size_t earOf(const std::vector<topo::HalfEdge*>& ring, const geo::Frame& plane) {
-        std::vector<Vec2> at;
-        at.reserve(ring.size());
-        for (const topo::HalfEdge* he : ring) {
-            const Vec3 off = he->origin->point - plane.origin;
-            at.emplace_back(off.dot(plane.x), off.dot(plane.y));
-        }
-        const std::size_t count = ring.size();
-        std::size_t best = 0;
-        double widest = -1.0;
-        for (std::size_t i = 0; i < count; ++i) {
-            const Vec2& a = at[(i + count - 1) % count];
-            const Vec2& b = at[i];
-            const Vec2& c = at[(i + 1) % count];
-            const double area = turn(a, b, c);
-            const double around = std::max({(b - a).length(), (c - b).length(), (a - c).length()});
-            const double width = around > 0.0 ? area / (around * around) : 0.0;
-            if (!(width > widest)) continue;
-            bool isClear = true;
-            for (std::size_t k = 0; isClear && k < count; ++k) {
-                if (k == i || k == (i + 1) % count || k == (i + count - 1) % count) continue;
-                isClear = !(turn(a, b, at[k]) > 0.0 && turn(b, c, at[k]) > 0.0 &&
-                            turn(c, a, at[k]) > 0.0);
+    /// The triangles between the corners of @p face, by their places in corners_, which are set
+    /// here: each from its first corner, in the order of those.
+    std::vector<std::array<std::size_t, 3>> trianglesOf(const topo::Face& face,
+                                                        const geo::Frame& plane,
+                                                        std::string& problem) {
+        corners_ = ringOf(face.outerLoop);
+        const auto shown = [&plane](const std::vector<topo::HalfEdge*>& ring) {
+            std::vector<Vec2> at;
+            at.reserve(ring.size());
+            for (const topo::HalfEdge* he : ring) {
+                const Vec3 off = he->origin->point - plane.origin;
+                at.emplace_back(off.dot(plane.x), off.dot(plane.y));
             }
-            if (!isClear) continue;
-            best = i;
-            widest = width;
+            return at;
+        };
+        const std::vector<Vec2> outer = shown(corners_);
+        if (corners_.size() == 4 && face.innerLoops.empty()) {
+            const int from = shorterAcross(outer);
+            if (from == 0) return {{0, 1, 2}, {0, 2, 3}};
+            if (from == 1) return {{0, 1, 3}, {1, 2, 3}};
         }
-        return best;
+        std::vector<std::vector<Vec2>> holes;
+        for (const topo::Wire* wire : face.innerLoops) {
+            const std::vector<topo::HalfEdge*> ring = ringOf(wire);
+            holes.push_back(shown(ring));
+            corners_.insert(corners_.end(), ring.begin(), ring.end());
+        }
+        const geo::Triangulation2D cut = geo::triangulateRegion(outer, holes);
+        problem = cut.problem;
+        for (std::size_t k = 0; k < corners_.size() && problem.empty(); ++k) {
+            if (corners_[cut.boundaryVertex[k]]->origin != corners_[k]->origin) {
+                problem = "two of its corners are at one place";
+            }
+        }
+        if (!problem.empty()) return {};
+        std::vector<std::array<std::size_t, 3>> triangles;
+        triangles.reserve(cut.triangles.size());
+        for (const auto& triangle : cut.triangles) {
+            const auto first = static_cast<std::size_t>(
+                std::min_element(triangle.begin(), triangle.end()) - triangle.begin());
+            triangles.push_back(
+                {triangle[first], triangle[(first + 1) % 3], triangle[(first + 2) % 3]});
+        }
+        std::sort(triangles.begin(), triangles.end());
+        if (triangles.empty()) problem = "it has no width";
+        return triangles;
+    }
+
+    /// Which of the two lines across a face of four corners is inside it, and the shorter where
+    /// both are: the one from its first corner (0), or from its second (1); -1 for neither. Two of
+    /// one length, as across a square, are told by that alone and not by how they were rounded.
+    static int shorterAcross(const std::vector<Vec2>& at) {
+        const auto turn = [&at](std::size_t a, std::size_t b, std::size_t c) {
+            return (at[b].x - at[a].x) * (at[c].y - at[a].y) -
+                   (at[b].y - at[a].y) * (at[c].x - at[a].x);
+        };
+        const double first = (at[2] - at[0]).length();
+        const double second = (at[3] - at[1]).length();
+        const double least = 1e-9 * std::max(first, second) * std::max(first, second);
+        const bool isFirst = turn(0, 1, 2) > least && turn(0, 2, 3) > least;
+        const bool isSecond = turn(0, 1, 3) > least && turn(1, 2, 3) > least;
+        if (isFirst && isSecond) return first <= second * (1.0 + 1e-9) ? 0 : 1;
+        if (isFirst) return 0;
+        return isSecond ? 1 : -1;
     }
 
     std::string freshSeam(const std::string& face) {
@@ -158,6 +233,7 @@ private:
     }
 
     topo::Solid& solid_;
+    std::vector<topo::HalfEdge*> corners_;  ///< those of the face that is divided, loop by loop
     std::unordered_set<std::string> names_;
     std::unordered_map<std::string, int> next_;
 };
@@ -165,6 +241,7 @@ private:
 void makePlane(topo::Face& face, const geo::Frame& frame) {
     face.exactSurface = std::make_shared<geo::Plane>(frame);
     face.reversed = false;
+    face.surface = nullptr;  // its plane is all it lies on
     std::vector<const topo::Wire*> wires{face.outerLoop};
     wires.insert(wires.end(), face.innerLoops.begin(), face.innerLoops.end());
     for (const topo::Wire* wire : wires) {
@@ -209,13 +286,13 @@ std::unique_ptr<topo::Solid> flattenedCopy(const topo::Solid& facets, std::strin
             makePlane(*face, plane);
             continue;
         }
-        if (!face->innerLoops.empty()) {
-            problem = name() + "it is not flat, and has a hole in it";
+        std::string why;
+        const std::vector<topo::Face*> parts = divider.divide(*face, plane, why);
+        if (parts.empty()) {
+            problem = name() + "it is not flat, and cannot be divided: " + why;
             return nullptr;
         }
-        for (topo::Face* part : divider.divide(*face, plane)) {
-            makePlane(*part, planeOf(ringOf(part->outerLoop), *part));
-        }
+        for (topo::Face* part : parts) makePlane(*part, planeOf(ringOf(part->outerLoop), *part));
     }
     for (topo::Edge& edge : copy->edges()) {
         if (!edge.alive || edge.halfEdge == nullptr || edge.halfEdge->twin == nullptr) continue;
@@ -226,6 +303,7 @@ std::unique_ptr<topo::Solid> flattenedCopy(const topo::Solid& facets, std::strin
             problem = "an edge of it has no length";
             return nullptr;
         }
+        edge.curve = nullptr;
         edge.exactCurve = std::make_shared<geo::LineCurve>(from, way);
         edge.curveStart = 0.0;
         edge.curveEnd = length;
@@ -253,6 +331,80 @@ std::unique_ptr<topo::Solid> flatFaced(const topo::Solid& facets, std::string* p
     }
     if (problem != nullptr) *problem = flat ? std::string() : why;
     return flat;
+}
+
+void keepRounds(topo::Solid& made, const std::vector<const topo::Solid*>& from) {
+    std::unordered_map<std::string, std::shared_ptr<geo::NurbsSurface>> surfaces;
+    std::unordered_map<std::string, std::shared_ptr<geo::NurbsCurve>> curves;
+    for (const topo::Solid* solid : from) {
+        for (const topo::Face& face : solid->faces()) {
+            if (face.alive && face.analyticSurface != nullptr) {
+                surfaces.emplace(face.topoId.tag(), face.analyticSurface);
+            }
+        }
+        for (const topo::Edge& edge : solid->edges()) {
+            if (edge.alive && edge.analyticCurve != nullptr) {
+                curves.emplace(edge.topoId.tag(), edge.analyticCurve);
+            }
+        }
+    }
+    const auto keep = [](const auto& known, const topo::TopologyID& id, auto& stands) {
+        if (known.empty() || !id.isValid()) return;
+        auto found = known.find(id.tag());
+        if (found == known.end()) found = known.find(withoutPiece(id.tag()));
+        if (found != known.end()) stands = found->second;
+    };
+    if (surfaces.empty() && curves.empty()) return;
+    for (topo::Face& face : made.faces()) {
+        if (face.alive && face.exactSurface != nullptr &&
+            face.exactSurface->kind() == geo::SurfaceKind::Plane) {
+            keep(surfaces, face.topoId, face.analyticSurface);
+        }
+    }
+    for (topo::Edge& edge : made.edges()) {
+        if (edge.alive && edge.exactCurve != nullptr &&
+            edge.exactCurve->kind() == geo::CurveKind::Line) {
+            keep(curves, edge.topoId, edge.analyticCurve);
+        }
+    }
+}
+
+namespace {
+
+/// How far off its face's surface, of a solid's size, an edge may lie and its solid still come in
+/// in flat faces: ten times what an exact one may (topo::ToleranceGrowth), and four times as far as
+/// the flats of a round solid stand off it. Past it the file's faces and its edges describe two
+/// things.
+constexpr double kOffInFlatFaces = 1e-2;
+
+}  // namespace
+
+FlatForm flatForm(const topo::Solid& read, const std::function<void(topo::Solid&)>& nameEdges) {
+    FlatForm made;
+    try {
+        const FacetedSolid facets = facetCurved(read, math::kTwoPi / 32.0, kOffInFlatFaces);
+        made.outlined = facets.outlined.size();
+        if (facets.solid == nullptr) {
+            made.problem = facets.error;
+            return made;
+        }
+        made.turned = topo::signedVolume(*facets.solid) < 0.0;
+        nameEdges(*facets.solid);
+        std::unique_ptr<topo::Solid> flat = flatFaced(*facets.solid, &made.problem);
+        if (flat == nullptr) return made;
+        const auto issues = checkExact(*flat, topo::exactTolerance(*flat));
+        if (!issues.empty()) {
+            const topo::ExactIssue& first = issues.front();
+            made.problem =
+                (first.face != nullptr ? "face " + first.face->topoId.tag() + ": " : "") +
+                first.detail;
+            return made;
+        }
+        made.solid = std::move(flat);
+    } catch (const std::exception& e) {
+        made.problem = e.what();
+    }
+    return made;
 }
 
 }  // namespace hz::model::exact

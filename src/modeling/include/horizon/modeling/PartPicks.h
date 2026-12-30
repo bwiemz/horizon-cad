@@ -31,6 +31,8 @@ struct FacePick {
         return frame.has_value() && frame->kind == MateFrameKind::Planar ? &*frame : nullptr;
     }
     [[nodiscard]] bool isFlat() const { return plane() != nullptr; }
+    /// Whether it is exact, and not a facet, or the facets, of a round face.
+    [[nodiscard]] bool isExact() const;
 };
 
 /// An edge to pick.
@@ -46,7 +48,7 @@ struct EdgePick {
     bool isStraight = false;  ///< whether each of its edges is straight
 
     /// Whether it is exact, and not a chord, or the chords, of a curve.
-    [[nodiscard]] bool isExact() const { return edges.front()->exactCurve != nullptr; }
+    [[nodiscard]] bool isExact() const;
 };
 
 /// The faces of @p solid, in its order. One with no name, or no outline, is left out.

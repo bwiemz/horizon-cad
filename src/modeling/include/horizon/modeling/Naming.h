@@ -164,6 +164,8 @@ void nameFacetsAnew(topo::Solid& facets, const std::map<std::string, std::string
 /// names those it cuts from the copy's face `<face>/<copy>`: the two are one name here.
 /// A chord still has the name of the edge of @p exact it lies on, and nothing else has: a face the
 /// Boolean cut has the seam it was given then, which may be named as another line of the copy was.
+/// Where a facet is itself a face of @p exact (an import's in flat faces), it and its edges have
+/// their names already, and keep them.
 void nameAsTheirFeatures(topo::Solid& facets, const topo::Solid& exact,
                          const std::vector<const topo::Solid*>& own);
 

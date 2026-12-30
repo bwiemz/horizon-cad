@@ -21,6 +21,7 @@
 #include "horizon/math/Mat4.h"
 #include "horizon/math/ModelTolerance.h"
 #include "horizon/math/Quaternion.h"
+#include "horizon/modeling/FlatFaces.h"
 #include "horizon/modeling/Pattern.h"
 #include "horizon/topology/ExactTolerance.h"
 
@@ -203,6 +204,7 @@ BooleanResult combine(const topo::Solid& a, const topo::Solid& b, BooleanType ty
     BooleanResult result;
     try {
         result = combineOrThrow(a, b, type, touching);
+        for (const auto& body : result.bodies) keepRounds(*body, {&a, &b});
     } catch (const std::exception& e) {
         result = refused(std::string("the bodies could not be combined: ") + e.what());
     }

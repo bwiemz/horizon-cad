@@ -44,6 +44,7 @@
 #include "horizon/modeling/FacePlane.h"
 #include "horizon/modeling/Faceting.h"
 #include "horizon/modeling/FilletOp.h"
+#include "horizon/modeling/FlatFaces.h"
 #include "horizon/modeling/Loft.h"
 #include "horizon/modeling/Naming.h"
 #include "horizon/modeling/Pattern.h"
@@ -1891,24 +1892,66 @@ void ImportedBodyFeature::nameFaces(topo::Solid& body) const {
     }
 }
 
-std::unique_ptr<topo::Solid> ImportedBodyFeature::exactBody() const {
-    if (!m_solid || m_solid->faces().empty()) return nullptr;
-    for (const auto& face : m_solid->faces()) {
-        if (face.alive && !face.exactSurface) return nullptr;
+void ImportedBodyFeature::nameEdges(topo::Solid& body) const {
+    if (naming() == model::NamingScheme::Stable) {
+        model::nameEdgesLogically(body);
+    } else {
+        model::nameEdgesByFaces(body);
+    }
+}
+
+bool ImportedBodyFeature::isReadExactly() const {
+    return m_solid && !m_solid->faces().empty() &&
+           std::all_of(m_solid->faces().begin(), m_solid->faces().end(),
+                       [](const topo::Face& f) { return !f.alive || f.exactSurface != nullptr; });
+}
+
+bool ImportedBodyFeature::isInFlatFaces() const {
+    return !isReadExactly() && m_solid && !m_solid->faces().empty() && flatBody()->solid != nullptr;
+}
+
+std::shared_ptr<const ImportedBodyFeature::FlatBody> ImportedBodyFeature::flatBody() const {
+    const std::lock_guard<std::mutex> lock(m_flatLock);
+    if (m_flat != nullptr && m_flat->featureID == m_featureID && m_flat->naming == naming()) {
+        return m_flat;
+    }
+    const auto body = model::Pattern::transformed(*m_solid, math::Mat4::identity());
+    nameFaces(*body);
+    model::exact::FlatForm flat =
+        model::exact::flatForm(*body, [this](topo::Solid& facets) { nameEdges(facets); });
+    auto made = std::make_shared<FlatBody>();
+    made->featureID = m_featureID;
+    made->naming = naming();
+    made->solid = std::move(flat.solid);
+    made->problem = std::move(flat.problem);
+    m_flat = std::move(made);
+    return m_flat;
+}
+
+std::unique_ptr<topo::Solid> ImportedBodyFeature::exactBody(std::string* reason) const {
+    if (!m_solid || m_solid->faces().empty())
+        return failWith(reason, "the imported body is missing");
+    if (!isReadExactly()) {
+        const auto flat = flatBody();
+        if (flat->solid == nullptr) return failWith(reason, flat->problem);
+        return model::Pattern::transformed(*flat->solid, math::Mat4::identity());
     }
     auto body = model::Pattern::transformed(*m_solid, math::Mat4::identity());
     nameFaces(*body);
-    if (naming() == model::NamingScheme::Stable) {
-        model::nameEdgesLogically(*body);
-    } else {
-        model::nameEdgesByFaces(*body);
-    }
+    nameEdges(*body);
     return body;
 }
 
 std::unique_ptr<topo::Solid> ImportedBodyFeature::execute(
     std::unique_ptr<topo::Solid> /*inputSolid*/, std::string* reason) const {
     if (!m_solid) return failWith(reason, "the imported body is missing");
+    // One in flat faces is its own facets.
+    if (!isReadExactly() && !m_solid->faces().empty()) {
+        if (const auto flat = flatBody(); flat->solid != nullptr) {
+            auto faceted = model::facetExact(*flat->solid, model::FacetResolution{});
+            if (faceted.solid) return std::move(faceted.solid);
+        }
+    }
     auto body = model::Pattern::transformed(*m_solid, math::Mat4::identity());
     nameFaces(*body);
     // Its curved faces in facets, as the kernel makes its own (Phase 141): a
@@ -1917,11 +1960,7 @@ std::unique_ptr<topo::Solid> ImportedBodyFeature::execute(
     // said so.
     auto faceted = model::facetCurved(*body);
     if (faceted.solid) body = std::move(faceted.solid);
-    if (naming() == model::NamingScheme::Stable) {
-        model::nameEdgesLogically(*body);
-    } else {
-        model::nameEdgesByFaces(*body);
-    }
+    nameEdges(*body);
     return body;
 }
 

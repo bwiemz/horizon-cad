@@ -355,8 +355,13 @@ std::shared_ptr<draft::DraftEntity> projectEdge(const std::vector<const topo::So
     }
     if (!isWhole) found.insert(found.end(), flush.begin(), flush.end());
     if (found.empty()) return nothing(why, "is not there");
+    // Those that are straight chords of one curve are drawn as that is.
+    const auto isChord = [](const topo::Edge* e) {
+        return e->analyticCurve != nullptr && e->exactCurve->kind() == geo::CurveKind::Line;
+    };
     if (std::all_of(found.begin(), found.end(),
-                    [](const topo::Edge* e) { return e->exactCurve != nullptr; })) {
+                    [](const topo::Edge* e) { return e->exactCurve != nullptr; }) &&
+        !std::all_of(found.begin(), found.end(), isChord)) {
         std::vector<Arc> arcs;
         arcs.reserve(found.size());
         for (const topo::Edge* e : found) {

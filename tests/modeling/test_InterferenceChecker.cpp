@@ -255,7 +255,7 @@ TEST(InterferenceCheckerTest, AnExactFaceThatCannotBeMeshedIsReportedWithWhy) {
     EXPECT_NO_THROW(pairs = InterferenceChecker::check(solids));
     ASSERT_EQ(pairs.size(), 1u);
     EXPECT_FALSE(pairs[0].volumeResolved);
-    EXPECT_EQ(pairs[0].problem.rfind(side + ": ", 0), 0u) << pairs[0].problem;
+    EXPECT_EQ(pairs[0].problem.rfind("face " + side + ": ", 0), 0u) << pairs[0].problem;
     std::string why;
     EXPECT_TRUE(InterferenceChecker::solidsInterfere(*cylinder, *box, &why));
     EXPECT_EQ(why, pairs[0].problem);
@@ -374,10 +374,9 @@ TEST(InterferenceCheckerTest, ARefusedPairIsReportedWithWhy) {
     EXPECT_NE(pairs[0].problem.find(side), std::string::npos) << pairs[0].problem;
 }
 
-// A part in facets against an exact one: both by facets, the exact one's as the caller has them, or
-// cut here. They were a ball's faces meshed to 1e-4 of its size, and one pair took minutes, to end
-// with no volume.
-TEST(InterferenceCheckerTest, AnExactPartIsCheckedByFacetsAgainstAFacetedOne) {
+// A part in facets against exact ones is taken for the flat-faced part that it is, and they for
+// what they are: what they share is what the closed form says.
+TEST(InterferenceCheckerTest, APartInFacetsIsCheckedAsItsFlatFacesAre) {
     const auto plate = PrimitiveFactory::makeBox(60, 60, 10);
     ASSERT_NE(plate, nullptr);
     const auto ball = exact::makeSphere(hz::geo::Frame::fromAxis(Vec3(30, 30, 14), {0, 0, 1}), 6.0);
@@ -392,18 +391,6 @@ TEST(InterferenceCheckerTest, AnExactPartIsCheckedByFacetsAgainstAFacetedOne) {
         EXPECT_EQ(pair.problem, "");
         EXPECT_TRUE(pair.volumeResolved);
         const double want = pair.indexB == 1u ? cap : chord * 2.0 * kPi * 20.0;
-        EXPECT_NEAR(pair.volume, want, 0.1 * want) << pair.indexB;
+        EXPECT_NEAR(pair.volume, want, 1e-9 * want) << pair.indexB;
     }
-
-    // The caller's: asked for once, and only of the exact ones a faceted one is near.
-    std::vector<std::size_t> asked;
-    const auto far = exact::makeBlock({500, 0, 0}, {510, 10, 10});
-    const auto given = InterferenceChecker::check(
-        {plate.get(), ball.get(), far.get()}, {}, nullptr, [&](std::size_t index) {
-            asked.push_back(index);
-            return PrimitiveFactory::makeBox(5, 5, 10);  // not the ball, to tell them apart
-        });
-    EXPECT_EQ(asked, std::vector<std::size_t>{1});
-    ASSERT_EQ(given.size(), 1u);
-    EXPECT_NEAR(given[0].volume, 250.0, 1e-9);
 }

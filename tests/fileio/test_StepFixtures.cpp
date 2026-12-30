@@ -400,9 +400,10 @@ TEST(StepFixtures, ASurfaceModelsShellWithAFaceTurnedIsNoSolid) {
 
 // A flat face whose corner lies off its plane (Creo's, by 0.75 mm) holds no
 // exact form: the corner is further off its faces' edges than a thousandth of
-// the part, so the solid is left out (decision 1b), and the read says why.
-// (Its facets were cut into flat triangles before stage 2.)
-TEST(StepFixtures, AFlatFaceOffItsPlaneIsLeftOutWithWhy) {
+// the part. It comes in as flat triangles, and the read says why; a face that
+// no triangles between its corners cover, since it crosses itself, is not read
+// so either, and its solid is left out.
+TEST(StepFixtures, AFlatFaceOffItsPlaneComesInAsTriangles) {
     auto box = PrimitiveFactory::makeBox(7.0, 11.0, 13.0);
     std::string text = StepFormat::toString({box.get()});
     // The corner at (7, 11, 13) moved 0.2 up, off the planes of its faces.
@@ -410,8 +411,16 @@ TEST(StepFixtures, AFlatFaceOffItsPlaneIsLeftOutWithWhy) {
     const auto at = text.find(corner);
     ASSERT_NE(at, std::string::npos);
     text.replace(at, corner.size(), "(7.,11.,13.2)");
+    hz::io::ImportReport report;
+    ASSERT_EQ(StepFormat::fromString(text, &report).size(), 1u) << StepFormat::lastError();
+    ASSERT_EQ(report.approximated.size(), 1u);
+    const std::string said = report.approximated.front();
+    EXPECT_NE(said.find("in 7 flat faces, since it could not be made exact"), std::string::npos)
+        << said;
+    EXPECT_NE(said.find("beyond the limit"), std::string::npos) << said;
+
+    text.replace(text.find("(7.,11.,13.2)"), corner.size() + 1, "(-3.,5.,13.)");
     EXPECT_TRUE(StepFormat::fromString(text).empty());
-    const std::string why = StepFormat::lastError();
-    EXPECT_NE(why.find("could not be made exact"), std::string::npos) << why;
-    EXPECT_NE(why.find("beyond the limit"), std::string::npos) << why;
+    EXPECT_NE(StepFormat::lastError().find("; nor in flat faces: "), std::string::npos)
+        << StepFormat::lastError();
 }
