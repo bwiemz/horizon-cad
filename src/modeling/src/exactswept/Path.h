@@ -53,4 +53,14 @@ inline constexpr double kSketchJoin = 1e-6;
 /// curves are drawn to the middle between them.
 Path readPath(const std::vector<std::shared_ptr<draft::DraftEntity>>& entities);
 
+/// How a path is spoken of where it is refused: "the path", and "a sweep follows".
+struct PathWords {
+    std::string path, follows;
+};
+
+/// The same of entities that may draw several paths beside one another: each of them, the open ones
+/// first, in the order that they are drawn in.
+std::vector<Path> readPaths(const std::vector<std::shared_ptr<draft::DraftEntity>>& entities,
+                            const PathWords& words);
+
 }  // namespace hz::model::exact

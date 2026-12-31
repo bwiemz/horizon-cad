@@ -18,6 +18,9 @@ namespace hz::model::exact {
 /// as that one's own parameter does.
 double wrapped(double place);
 
+/// How far a curve may turn, in radians, where another goes on from it as it came.
+inline constexpr double kSmoothTurn = 1e-3;
+
 /// A closed outline on a plane, which it goes round counter-clockwise as seen from the side its
 /// @c way points to.
 class LoftOutline {
@@ -51,6 +54,10 @@ public:
     /// its place goes: as long as the whole of it is, along lines and arcs.
     math::Vec2 at(double place) const;
     math::Vec2 runs(double place) const;
+    /// The place of it that is nearest to @p point.
+    double nearestTo(const math::Vec2& point) const;
+    /// Whether it turns at @p place by more than kSmoothTurn: at a corner of it, and there only.
+    bool isSharpAt(double place) const;
 
 private:
     draft::SketchPlane m_plane;
@@ -78,5 +85,11 @@ double across(const Pairs& pairs, double place, std::size_t from);
 /// that lies between some of the other section's which are all nearest to it goes with the middle
 /// of these.
 Pairs matched(const LoftOutline& a, const std::vector<double>& marks, const LoftOutline& b);
+
+/// The same where @p held go together, one pair or more, no two of them at one place of either and
+/// each in the same order round both. Between two of those the marks go with the corners one by one
+/// where there are as many of either, and else as they do above, as if the two sections went on as
+/// evenly from the one to the other.
+Pairs matchedThrough(Pairs held, const std::vector<double>& marks, const LoftOutline& b);
 
 }  // namespace hz::model::exact

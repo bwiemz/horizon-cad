@@ -11,13 +11,17 @@
 #include <utility>
 
 #include "ExactProfile.h"
-#include "SketchSplines.h"
+#include "ProfileCurves.h"
 #include "exactblend/Body.h"
 #include "exactboolean/Places.h"
 #include "exactboolean/Work.h"
 #include "exactswept/Clear.h"
+#include "exactswept/Guides.h"
+#include "exactswept/Laid.h"
+#include "exactswept/Pace.h"
 #include "exactswept/Sections.h"
 #include "exactswept/Sides.h"
+#include "exactswept/Steered.h"
 #include "exactswept/Through.h"
 #include "horizon/geometry/curves/AnalyticCurves.h"
 #include "horizon/geometry/curves/NurbsCurve.h"
@@ -112,256 +116,24 @@ std::vector<LoftOutline> sectionsOf(const std::vector<LoftSection>& given) {
     return sections;
 }
 
-/// The sections, where each is divided, and which places of one go with which of the next.
-class Laid {
-public:
-    Laid(std::vector<LoftOutline> sections, double tolerance)
-        : m_sections(std::move(sections)), m_tolerance(tolerance) {
-        for (const LoftOutline& section : m_sections) m_marks.push_back(section.corners());
-    }
-
-    const std::vector<LoftOutline>& sections() const { return m_sections; }
-    /// The places where @p section is divided, in order.
-    const std::vector<double>& marksOf(std::size_t section) const { return m_marks[section]; }
-    /// What goes with what between the sections @p level and the next, all along both.
-    const Pairs& between(std::size_t level) const { return m_between[level]; }
-
-    /// The columns between each section and the next, where each is joined to the next at a corner
-    /// of either: one place on each, in order. Of two circles one, where neither has any.
-    std::vector<Pairs> join() {
-        std::vector<Pairs> columns;
-        for (std::size_t level = 0; level + 1 < m_sections.size(); ++level) {
-            columns.push_back(joinAt(level));
-        }
-        // Round between two circles there is a seam, which may be anywhere. It comes last, and is
-        // where one of them is divided already, so that it neither divides nor turns what is on.
-        for (std::size_t level = columns.size(); level-- > 0;) {
-            if (columns[level].empty() && !m_marks[level + 1].empty()) {
-                columns[level].push_back(seamAt(level, 1));
-            }
-        }
-        for (std::size_t level = 0; level < columns.size(); ++level) {
-            if (columns[level].empty()) columns[level].push_back(seamAt(level, 0));
-        }
-        for (std::vector<double>& marks : m_marks) std::sort(marks.begin(), marks.end());
-        return columns;
-    }
-    /// The columns through all the sections: one place on each, in order. Each corner of any goes
-    /// on to them all.
-    std::vector<std::vector<double>> joinAll() {
-        std::vector<std::vector<double>> columns;
-        for (const double place : m_sections.front().corners()) columns.push_back({place});
-        for (std::size_t k = 0; k + 1 < m_sections.size(); ++k) {
-            const LoftOutline& next = m_sections[k + 1];
-            m_between.push_back(matched(m_sections[k], m_marks[k], next));
-            const Pairs& pairs = m_between.back();
-            for (auto& column : columns) {
-                column.push_back(mark(k + 1, across(pairs, column[k], 0)));
-            }
-            for (const double place : next.corners()) {
-                if (std::any_of(columns.begin(), columns.end(),
-                                [&](const auto& column) { return column.back() == place; })) {
-                    continue;
-                }
-                std::vector<double> column(k + 2, place);
-                for (std::size_t j = k + 1; j-- > 0;) {
-                    column[j] = mark(j, across(m_between[j], column[j + 1], 1));
-                }
-                columns.push_back(std::move(column));
-            }
-            for (auto& marks : m_marks) std::sort(marks.begin(), marks.end());
-        }
-        if (columns.empty()) {
-            std::vector<double> column{0.0};
-            for (std::size_t k = 0; k + 1 < m_sections.size(); ++k) {
-                column.push_back(across(m_between[k], column.back(), 0));
-            }
-            for (std::size_t k = 0; k < column.size(); ++k) mark(k, column[k]);
-            columns.push_back(std::move(column));
-        }
-        std::sort(columns.begin(), columns.end());
-        return columns;
-    }
-
-private:
-    Pairs joinAt(std::size_t level) {
-        const LoftOutline& next = m_sections[level + 1];
-        m_between.push_back(matched(m_sections[level], m_marks[level], next));
-        const Pairs& pairs = m_between.back();
-        Pairs columns;
-        for (const double place : m_sections[level].corners()) {
-            columns.push_back({place, across(pairs, place, 0)});
-        }
-        for (const double place : next.corners()) {
-            columns.push_back({across(pairs, place, 1), place});
-        }
-        for (auto& column : columns) {
-            column[0] = mark(level, column[0]);
-            column[1] = mark(level + 1, column[1]);
-        }
-        std::sort(columns.begin(), columns.end());
-        columns.erase(std::unique(columns.begin(), columns.end()), columns.end());
-        for (const std::size_t section : {level, level + 1}) {
-            std::sort(m_marks[section].begin(), m_marks[section].end());
-        }
-        return columns;
-    }
-
-    /// The place on the section @p level and that on the next where the seam between them is: a
-    /// mark of the one or the next, as @p from is 0 or 1, and of both where that can be.
-    std::array<double, 2> seamAt(std::size_t level, std::size_t from) {
-        const std::size_t other = level + 1 - from;
-        const std::vector<double>& marks = m_marks[level + from];
-        double place = marks.empty() ? 0.0 : marks.front();
-        for (const double at : marks) {
-            if (!markNear(other, across(m_between[level], at, from))) continue;
-            place = at;
-            break;
-        }
-        std::array<double, 2> seam{};
-        seam[from] = mark(level + from, place);
-        seam[1 - from] = mark(other, across(m_between[level], place, from));
-        return seam;
-    }
-
-    /// Where @p section is divided already no farther from @p place than the tolerance.
-    std::optional<double> markNear(std::size_t section, double place) const {
-        const double near = m_tolerance / m_sections[section].length();
-        for (const double other : m_marks[section]) {
-            const double by = wrapped(place - other);
-            if (std::min(by, 1.0 - by) <= near) return other;
-        }
-        return std::nullopt;
-    }
-
-    /// The place of @p section where it is divided at @p place: one that is there already, where
-    /// there is one as near as that.
-    double mark(std::size_t section, double place) {
-        if (const auto there = markNear(section, place)) return *there;
-        m_marks[section].push_back(wrapped(place));
-        return m_marks[section].back();
-    }
-
-    std::vector<LoftOutline> m_sections;
-    double m_tolerance;
-    std::vector<std::vector<double>> m_marks;
-    std::vector<Pairs> m_between;
-};
-
-/// @p curve, a B-spline of an outline on @p plane, from the part @p from of it to the part @p to as
-/// the outline goes, which is past 1 on a whole one's second time round. Its parameter goes from 0
-/// to 1.
-std::shared_ptr<const geo::NurbsCurve> splineOn(const draft::SketchPlane& plane,
-                                                const LoopCurve& curve, double from, double to) {
-    double lo = curve.ownAt(from), hi = curve.ownAt(to);
-    if (!curve.forward) {
-        std::swap(lo, hi);
-        // From the end on back, it is past the start where the other way is past the end.
-        if (curve.isWhole && lo < 0.0) {
-            lo += 1.0;
-            hi += 1.0;
-        }
-    }
-    geo::NurbsCurve part = fromZeroToOne(roundOf(*curve.spline, lo, hi));
-    if (!curve.forward) part = otherWay(part);
-    std::vector<Vec3> points;
-    points.reserve(part.controlPoints().size());
-    for (const Vec3& p : part.controlPoints()) points.push_back(plane.localToWorld({p.x, p.y}));
-    return std::make_shared<const geo::NurbsCurve>(std::move(points), part.weights(), part.knots(),
-                                                   part.degree());
-}
-
-/// @p section from @p from to @p to, up to once round, which is within one of its curves.
-Reach partOf(const LoftOutline& section, double from, double to) {
-    const std::size_t which = section.curveAt(0.5 * (from + to));
-    const LoopCurve& curve = section.loop().curves[which];
-    // The curve as it is reached the second time round, where the part is past the start.
-    const double turn = std::floor(0.5 * (from + to));
-    const double a = section.along(which, curve.isWhole ? from : from - turn);
-    const double b = section.along(which, curve.isWhole ? to : to - turn);
-    const draft::SketchPlane& plane = section.plane();
-    Reach part;
-    if (curve.kind == LoopCurve::Kind::Spline) {
-        part.spline = splineOn(plane, curve, a, b);
-        part.from = part.spline->controlPoints().front();
-        part.to = part.spline->controlPoints().back();
-        return part;
-    }
-    part.isRound = curve.curved();
-    if (!part.isRound) {
-        part.from = plane.localToWorld(curve.start + (curve.end - curve.start) * a);
-        part.to =
-            plane.localToWorld(b == 1.0 ? curve.end : curve.start + (curve.end - curve.start) * b);
-        return part;
-    }
-    // As it is seen from where the loft goes: turned over where that is the plane's back.
-    const bool isFront = plane.normal().dot(section.way()) > 0.0;
-    double start = curve.forward ? 0.0 : curve.sweep;
-    if (curve.isRound()) {
-        const geo::Frame own = curve.ownFrame(plane, Vec3{});
-        part.middle = own.origin;
-        part.radius = part.other = curve.radius;
-        part.x = own.x;
-        part.y = own.y;
-    } else {
-        part.middle = plane.localToWorld(curve.center);
-        part.radius = curve.major.length();
-        part.other = curve.minor.length();
-        part.x = (plane.localToWorld(curve.center + curve.major) - part.middle) / part.radius;
-        part.y = (plane.localToWorld(curve.center + curve.minor) - part.middle) / part.other;
-        start += curve.ownStart;
-    }
-    if (!isFront) part.y = part.y * -1.0;
-    const double turns = curve.forward ? curve.sweep : -curve.sweep;
-    part.first = (start + turns * a) * (isFront ? 1.0 : -1.0);
-    part.last = (start + turns * b) * (isFront ? 1.0 : -1.0);
-    part.from = part.at(part.first);
-    part.to = part.at(part.last);
-    return part;
-}
-
-/// The curve of @p section from @p from to @p to, as an edge runs along it.
-Stretch stretchOf(const LoftOutline& section, double from, double to) {
-    const std::size_t which = section.curveAt(0.5 * (from + to));
-    const LoopCurve& curve = section.loop().curves[which];
-    const double turn = curve.isWhole ? 0.0 : std::floor(0.5 * (from + to));
-    const double a = section.along(which, from - turn), b = section.along(which, to - turn);
-    if (curve.kind == LoopCurve::Kind::Spline && b > 1.0) {
-        return {splineOn(section.plane(), curve, a, b), 0.0, 1.0};
-    }
-    const Course<geo::Curve3> course = curve.curve(section.plane(), Vec3{}, true);
-    const double length = course.end - course.start;
-    return {course.curve, course.start + length * a,
-            b == 1.0 ? course.end : course.start + length * b};
-}
-
-/// The places on each of some sections where a side starts, and where it ends.
-struct Column {
-    std::vector<double> from, to;
-};
-
 /// The loft being put together.
 class Build {
 public:
-    Build(Laid laid, const std::string& feature, const math::ModelTolerance& tolerance)
-        : m_laid(std::move(laid)),
+    Build(const std::vector<LoftOutline>& sections, const std::vector<Followed>& guides,
+          const std::string& feature, const math::ModelTolerance& tolerance)
+        : m_guides(guides),
+          m_laid(sections, tolerance.linear, heldBy(guides)),
           m_feature(feature),
           m_tolerance(tolerance),
-          m_rings(m_laid.sections().size()) {}
+          m_rings(sections.size()) {}
 
     std::unique_ptr<topo::Solid> straight() {
         const std::size_t levels = m_laid.sections().size() - 1;
-        const std::vector<Pairs> columns = m_laid.join();
+        const std::vector<Columns> columns = divided(true);
         keepSectionsApart();
         for (std::size_t k = 0; k <= levels; ++k) addRing(k);
         for (std::size_t k = 0; k < levels; ++k) {
-            std::vector<Column> sides;
-            const std::size_t n = columns[k].size();
-            for (std::size_t i = 0; i < n; ++i) {
-                const auto &one = columns[k][i], &other = columns[k][(i + 1) % n];
-                sides.push_back({{one[0], one[1]}, {other[0], other[1]}});
-            }
-            addSides(k, sides, Through({0.0, 1.0}), levels > 1);
+            addSides(k, sidesOf(columns[k]), {0.0, 1.0}, levels > 1);
         }
         addCaps(levels);
         return made();
@@ -369,21 +141,69 @@ public:
 
     std::unique_ptr<topo::Solid> smooth() {
         const std::size_t last = m_laid.sections().size() - 1;
-        const std::vector<std::vector<double>> columns = m_laid.joinAll();
+        const Columns columns = divided(false).front();
         keepSectionsApart();
         addRing(0);
         addRing(last);
-        std::vector<Column> sides;
-        const std::size_t n = columns.size();
-        for (std::size_t i = 0; i < n; ++i) {
-            sides.push_back({columns[i], columns[(i + 1) % n]});
-        }
-        addSides(0, sides, Through(heightsOf(sides)), false);
+        const std::vector<Column> sides = sidesOf(columns);
+        addSides(0, sides, heightsOf(sides), false);
         addCaps(last);
         return made();
     }
 
 private:
+    static std::vector<Held> heldBy(const std::vector<Followed>& guides) {
+        std::vector<Held> held;
+        for (const Followed& guide : guides) {
+            held.push_back({guide.places, std::vector<bool>(guide.places.size() - 1, false)});
+        }
+        return held;
+    }
+
+    /// The sides between @p columns, each from one of them to the next.
+    static std::vector<Column> sidesOf(const Columns& columns) {
+        std::vector<Column> sides;
+        for (std::size_t i = 0; i < columns.size(); ++i) {
+            sides.push_back({columns[i], columns[(i + 1) % columns.size()]});
+        }
+        return sides;
+    }
+
+    /// The columns between each section and the next, where the loft @p goesStraight there, and
+    /// else those through them all; once the sides are divided along every guide that does not go
+    /// along one evenly.
+    std::vector<Columns> divided(bool goesStraight) {
+        const std::vector<LoftOutline> sections = m_laid.sections();
+        std::vector<Held> held = m_laid.held();
+        for (;;) {
+            m_laid = Laid(sections, m_tolerance.linear, held);
+            const std::vector<Columns> columns =
+                goesStraight ? m_laid.join() : std::vector<Columns>{m_laid.joinAll()};
+            if (m_guides.empty()) return columns;
+            bool isDone = true;
+            for (std::size_t level = 0; level < columns.size(); ++level) {
+                const Span span = spanOf(level, std::vector<double>(columns[level].front().size()));
+                for (const std::size_t j : strayFrom(span, sidesOf(columns[level]), m_tolerance)) {
+                    held[static_cast<std::size_t>(span.guides[j] - m_guides.data())]
+                        .divides[level] = true;
+                    isDone = false;
+                }
+            }
+            if (isDone) return columns;
+        }
+    }
+
+    /// The sections from @p level on that are as far along as @p heights, and the guides.
+    Span spanOf(std::size_t level, std::vector<double> heights) const {
+        Span span{m_laid.sections(), level, std::move(heights), {}};
+        for (const Followed& guide : m_guides) span.guides.push_back(&guide);
+        std::sort(span.guides.begin(), span.guides.end(),
+                  [&](const Followed* a, const Followed* b) {
+                      return a->places[level] < b->places[level];
+                  });
+        return span;
+    }
+
     /// The solid, sound and clear of itself.
     std::unique_ptr<topo::Solid> made() const {
         try {
@@ -553,9 +373,10 @@ private:
         return heights;
     }
 
-    /// The edge from section @p level's place to that of the last section that @p column is on.
-    Stretch riser(std::size_t level, const std::vector<double>& column,
-                  const Through& through) const {
+    /// The edge from section @p level's place to that of the last section that @p column is on; as
+    /// @p steered has it, where guides steer the sides.
+    Stretch riser(std::size_t level, const std::vector<double>& column, const Through& through,
+                  const std::vector<Weighted>* steered) const {
         std::vector<Weighted> places;
         double gap = 0.0;
         for (std::size_t k = 0; k < column.size(); ++k) {
@@ -565,8 +386,8 @@ private:
         }
         Stretch along;
         // A curve through several sections may miss by more between them than at them.
-        along.tolerance = column.size() > 2 ? 2.0 * gap : gap;
-        if (column.size() == 2) {
+        along.tolerance = column.size() > 2 || steered != nullptr ? 2.0 * gap : gap;
+        if (column.size() == 2 && steered == nullptr) {
             const Vec3 from = pointOf(places.front());
             const Vec3 by = pointOf(places.back()) - from;
             along.curve = std::make_shared<geo::LineCurve>(from, by);
@@ -574,8 +395,9 @@ private:
             return along;
         }
         std::vector<Vec3> points;
-        for (const Weighted& at : through.controls(std::move(places)))
+        for (const Weighted& at : steered ? *steered : through.controls(std::move(places))) {
             points.push_back(pointOf(at));
+        }
         std::vector<double> weights(points.size(), 1.0);
         along.curve = std::make_shared<geo::NurbsCurve>(std::move(points), std::move(weights),
                                                         through.knots(), through.degree());
@@ -583,8 +405,25 @@ private:
         return along;
     }
 
-    void addSides(std::size_t level, const std::vector<Column>& sides, const Through& through,
-                  bool isLevelNamed) {
+    /// The @p sides as the guides steer them; none where there are no guides, or they run where
+    /// the sides go without them.
+    std::optional<SteeredSides> steered(std::size_t level, const std::vector<Column>& sides,
+                                        const std::vector<double>& heights) const {
+        if (m_guides.empty()) return std::nullopt;
+        std::vector<std::vector<Vec3>> corners;
+        for (const Column& side : sides) {
+            std::vector<Vec3>& places = corners.emplace_back();
+            for (std::size_t k = 0; k < side.from.size(); ++k) {
+                places.push_back(placeOf(level + k, markAt(level + k, side.from[k])));
+            }
+        }
+        SteeredSides made = steeredThrough(spanOf(level, heights), sides, corners, m_tolerance);
+        if (made.isIdle) return std::nullopt;
+        return made;
+    }
+
+    void addSides(std::size_t level, const std::vector<Column>& sides,
+                  const std::vector<double>& heights, bool isLevelNamed) {
         const auto& sections = m_laid.sections();
         const std::size_t last = level + sides.front().from.size() - 1;
         // Two places that are one, to within the tolerance, have nothing between them.
@@ -593,27 +432,34 @@ private:
                 if (side.from[k] == side.to[k]) throw tooNarrowAt(level + k);
             }
         }
+        const std::optional<SteeredSides> steer = steered(level, sides, heights);
+        const Through through = steer ? *steer->through : Through(heights);
         // Round between two sections that have no corner, it has no edge that goes up.
         const bool isWhole = sides.size() == 1;
         std::vector<int> up;
-        if (!isWhole) {
-            for (const Column& side : sides) {
-                const Stretch along = riser(level, side.from, through);
-                up.push_back(m_body.edge(along,
-                                         m_rings[level].corners[markAt(level, side.from.front())],
-                                         m_rings[last].corners[markAt(last, side.from.back())]));
-            }
+        for (std::size_t i = 0; i < sides.size() && !isWhole; ++i) {
+            const Column& side = sides[i];
+            const Stretch along =
+                riser(level, side.from, through, steer ? &steer->edges[i] : nullptr);
+            up.push_back(m_body.edge(along,
+                                     m_rings[level].corners[markAt(level, side.from.front())],
+                                     m_rings[last].corners[markAt(last, side.from.back())]));
         }
         const std::vector<std::string> names = namesOf(level, sides, isLevelNamed);
         for (std::size_t i = 0; i < sides.size(); ++i) {
             stopIfCancelled();
             const Column& side = sides[i];
-            std::vector<Reach> parts;
-            for (std::size_t k = 0; k < side.from.size(); ++k) {
-                parts.push_back(
-                    partOf(sections[level + k], side.from[k], past(side.from[k], side.to[k])));
+            std::optional<SweptSide> on;
+            if (steer) {
+                on = SweptSide{steer->sides[i]};
+            } else {
+                std::vector<Reach> parts;
+                for (std::size_t k = 0; k < side.from.size(); ++k) {
+                    parts.push_back(
+                        partOf(sections[level + k], side.from[k], past(side.from[k], side.to[k])));
+                }
+                on = sideThrough(parts, through, m_tolerance);
             }
-            const auto on = sideThrough(parts, through, m_tolerance);
             if (!on) {
                 throw Refusal{
                     "its curves change too much from one section to the next to go through "
@@ -693,6 +539,7 @@ private:
         return names;
     }
 
+    const std::vector<Followed>& m_guides;
     Laid m_laid;
     std::string m_feature;
     math::ModelTolerance m_tolerance;
@@ -701,11 +548,12 @@ private:
     std::map<std::string, std::size_t> m_levels;  ///< after which section each side starts
 };
 
-/// How large what goes through @p sections is, corner to corner of the box round them.
-double extentOf(const std::vector<LoftOutline>& sections) {
+/// The box round all that goes through @p sections, along @p guides.
+math::BoundingBox boxOf(const std::vector<LoftOutline>& sections,
+                        const std::vector<Followed>& guides) {
+    constexpr int kPlaces = 64;
     math::BoundingBox box;
     for (const LoftOutline& section : sections) {
-        constexpr int kPlaces = 64;
         for (int i = 0; i < kPlaces; ++i) {
             box.expand(section.plane().localToWorld(section.at(static_cast<double>(i) / kPlaces)));
         }
@@ -713,30 +561,66 @@ double extentOf(const std::vector<LoftOutline>& sections) {
             box.expand(section.plane().localToWorld(section.at(place)));
         }
     }
-    return box.min().distanceTo(box.max());
+    for (const Followed& one : guides) {
+        const double from = one.at.front(), by = one.at.back() - from;
+        for (int i = 1; i < kPlaces; ++i) box.expand(one.guide.at(from + by * i / kPlaces));
+    }
+    return box;
 }
 
-std::unique_ptr<topo::Solid> lofted(const std::vector<LoftSection>& given, Between between,
+math::ModelTolerance toleranceOf(const math::BoundingBox& box) {
+    return math::ModelTolerance::forExtent(box.min().distanceTo(box.max()));
+}
+
+/// The guides that @p given draw, as they go through @p sections. Where the loft @p mayTurn at a
+/// section, they may have a corner there.
+std::vector<Followed> guidesThrough(const std::vector<LoftGuide>& given,
+                                    const std::vector<LoftOutline>& sections, bool mayTurn) {
+    const double near = std::max(kSketchJoin, toleranceOf(boxOf(sections, {})).linear);
+    std::vector<Followed> guides;
+    for (std::size_t i = 0; i < given.size(); ++i) {
+        const std::string name = "guide " + std::to_string(i + 1);
+        for (Guide& guide : guidesOf(given[i].path, given[i].plane, name)) {
+            guides.push_back(followedThrough(std::move(guide), sections, near));
+        }
+    }
+    for (const Followed& one : guides) {
+        for (const double joint : one.guide.jointsBetween(one.at.front(), one.at.back())) {
+            if (turnAt(one.guide, joint) <= kSmoothTurn) continue;
+            if (mayTurn && std::find(one.at.begin(), one.at.end(), joint) != one.at.end()) continue;
+            throw Refusal{one.guide.name() + " has a corner at " +
+                          describePoint(one.guide.at(joint)) +
+                          (mayTurn ? ", between two sections" : "") +
+                          "; a guide goes on smoothly from one of its curves to the next"};
+        }
+    }
+    keepGuidesApart(guides, sections, near);
+    return guides;
+}
+
+std::unique_ptr<topo::Solid> lofted(const std::vector<LoftSection>& given,
+                                    const std::vector<LoftGuide>& along, Between between,
                                     const std::string& feature) {
     if (given.size() < 2) throw Refusal{"a loft needs at least two sections"};
-    std::vector<LoftOutline> sections = sectionsOf(given);
-    const auto tolerance = math::ModelTolerance::forExtent(extentOf(sections));
-    const auto built = [&](std::vector<LoftOutline> through) {
-        return Build(Laid(std::move(through), tolerance.linear), feature, tolerance);
-    };
+    const std::vector<LoftOutline> sections = sectionsOf(given);
     // Through two sections either way is the same.
-    if (between == Between::Straight || given.size() == 2) {
-        return built(std::move(sections)).straight();
-    }
+    const bool isStraight = between == Between::Straight || given.size() == 2;
+    const auto build = [&](bool goesStraight) {
+        const std::vector<Followed> guides =
+            guidesThrough(along, sections, goesStraight && given.size() > 2);
+        Build body(sections, guides, feature, toleranceOf(boxOf(sections, guides)));
+        return goesStraight ? body.straight() : body.smooth();
+    };
+    if (isStraight) return build(true);
     const auto isStraightMade = [&] {
         try {
-            return built(sections).straight() != nullptr;
+            return build(true) != nullptr;
         } catch (const Refusal&) {
             return false;
         }
     };
     try {
-        return built(sections).smooth();
+        return build(false);
     } catch (const RunsIntoItself& refusal) {
         if (!isStraightMade()) throw;
         throw Refusal{refusal.why + "; straight between its sections it does not"};
@@ -750,9 +634,15 @@ std::unique_ptr<topo::Solid> lofted(const std::vector<LoftSection>& given, Betwe
 
 std::unique_ptr<topo::Solid> loft(const std::vector<LoftSection>& sections, Between between,
                                   const std::string& feature, std::string* reason) {
+    return loft(sections, {}, between, feature, reason);
+}
+
+std::unique_ptr<topo::Solid> loft(const std::vector<LoftSection>& sections,
+                                  const std::vector<LoftGuide>& guides, Between between,
+                                  const std::string& feature, std::string* reason) {
     std::string why;
     try {
-        return lofted(sections, between, feature);
+        return lofted(sections, guides, between, feature);
     } catch (const Refusal& refusal) {
         why = refusal.why;
     } catch (const std::exception& e) {

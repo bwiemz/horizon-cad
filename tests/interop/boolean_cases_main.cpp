@@ -46,6 +46,8 @@
 #include "ExactBlendOracle.h"
 #include "ExactDraftCases.h"
 #include "ExactDraftOracle.h"
+#include "ExactGuideCases.h"
+#include "ExactGuideRandom.h"
 #include "ExactShapes.h"
 #include "ExactShellCases.h"
 #include "ExactShellOracle.h"
@@ -490,6 +492,27 @@ nlohmann::json loftOf(const std::string& name, const hz::swept_cases::LoftCase& 
             {"after", one.volume},  {"result", resultOf(made, file)}};
 }
 
+/// The same of @p one, along guides. Those that are drawn no longer than it is, as all of the
+/// catalogue's are, are given too; the others, @p isRandom, have no volume by formula, and are to
+/// be read as Horizon CAD finds them.
+nlohmann::json guidedOf(const std::string& name, const hz::swept_cases::GuidedCase& one,
+                        bool isRandom, const fs::path& file) {
+    std::string why;
+    const Swept made(exact::loft(one.sections, one.guides, one.between, "loft", &why), why);
+    nlohmann::json sections = nlohmann::json::array();
+    for (const hz::model::LoftSection& each : one.sections) {
+        sections.push_back(drawn({each.profile}, each.plane));
+    }
+    nlohmann::json guides = nlohmann::json::array();
+    for (const hz::model::LoftGuide& each : one.guides) {
+        if (!isRandom) guides.push_back(drawn({each.path}, each.plane));
+    }
+    nlohmann::json result = resultOf(made, file);
+    const double volume = isRandom ? result.value("volume", 0.0) : one.volume;
+    return {{"name", name},     {"kind", "guided"}, {"sections", sections},
+            {"guides", guides}, {"after", volume},  {"result", std::move(result)}};
+}
+
 nlohmann::json sweepOf(const std::string& name, const hz::swept_cases::SweepCase& one,
                        const fs::path& file) {
     std::string why;
@@ -507,9 +530,10 @@ nlohmann::json sweepOf(const std::string& name, const hz::swept_cases::SweepCase
             {"result", resultOf(made, file)}};
 }
 
-/// The catalogue of lofts and sweeps, and as many random ones as are asked for that Horizon CAD
-/// makes, written to swept.json and its files; how many there are.
-std::size_t writeSwept(const fs::path& work, std::size_t lofts, std::size_t sweeps) {
+/// The catalogue of lofts, along guides too, and sweeps, and as many random ones as are asked for
+/// that Horizon CAD makes, written to swept.json and its files; how many there are.
+std::size_t writeSwept(const fs::path& work, std::size_t lofts, std::size_t sweeps,
+                       std::size_t guided) {
     using namespace hz::swept_cases;
     nlohmann::json all = nlohmann::json::array();
     const auto file = [&] { return work / ("swept-" + std::to_string(all.size()) + ".step"); };
@@ -518,6 +542,9 @@ std::size_t writeSwept(const fs::path& work, std::size_t lofts, std::size_t swee
     }
     for (const auto& some : {directSweeps(), bentSweeps(), splineSweeps()}) {
         for (const SweepCase& one : some) all.push_back(sweepOf(one.name, one, file()));
+    }
+    for (const GuidedCase& one : guidedLofts()) {
+        all.push_back(guidedOf(one.name, one, false, file()));
     }
     const auto addRandom = [&](const std::string& what, std::size_t count, const auto& makes) {
         std::size_t written = 0;
@@ -538,6 +565,11 @@ std::size_t writeSwept(const fs::path& work, std::size_t lofts, std::size_t swee
     addRandom("sweep", sweeps, [&](const std::string& name, unsigned seed) {
         return sweepOf(name, randomSweep(seed, 0.25, 0.25), file());
     });
+    addRandom("guided", guided, [&](const std::string& name, unsigned seed) {
+        std::mt19937 rng(seed);
+        const double wild = real(rng, 0, 0.5);
+        return guidedOf(name, randomGuided(rng, wild), true, file());
+    });
     const std::size_t count = all.size();
     std::ofstream(work / "swept.json") << nlohmann::json{{"swept", all}}.dump(2) << "\n";
     return count;
@@ -551,10 +583,10 @@ std::size_t countOf(int argc, char* argv[], int at, int otherwise) {
 }  // namespace
 
 int main(int argc, char* argv[]) {
-    if (argc < 2 || argc > 8) {
+    if (argc < 2 || argc > 9) {
         std::fprintf(stderr,
                      "usage: hz_boolean_cases <work dir> [pairs] [blends] [shells] [drafts] "
-                     "[lofts] [sweeps]\n");
+                     "[lofts] [sweeps] [guided]\n");
         return 2;
     }
     try {
@@ -594,7 +626,8 @@ int main(int argc, char* argv[]) {
         const std::size_t shells = writeShells(work, countOf(argc, argv, 4, 300));
         const std::size_t drafts = writeDrafts(work, countOf(argc, argv, 5, 200));
         const std::size_t swept =
-            writeSwept(work, countOf(argc, argv, 6, 150), countOf(argc, argv, 7, 150));
+            writeSwept(work, countOf(argc, argv, 6, 150), countOf(argc, argv, 7, 150),
+                       countOf(argc, argv, 8, 60));
         std::printf(
             "wrote %zu pairs, %zu blends, %zu shells, %zu drafts and %zu lofts and sweeps to %s\n",
             cases.size(), blends, shells, drafts, swept, work.string().c_str());

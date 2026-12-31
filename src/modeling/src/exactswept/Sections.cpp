@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 #include <iterator>
+#include <limits>
+#include <map>
 #include <utility>
 
 #include "../Gauss.h"
@@ -155,6 +157,27 @@ void pairWithMiddles(const std::vector<double>& places, const std::vector<double
         pair[from] = places[i];
         pair[1 - from] = wrapped(places[i] + 0.5 * (reach[i][0] + reach[i][1]) + turn);
         pairs.push_back(pair);
+    }
+}
+
+/// Adds to @p pairs which of @p marks go with which of @p corners, places of the next section whose
+/// @p turn is how far on they are: those that are the middle of some of the others, and those that
+/// are each other's nearest.
+void pairNearest(const std::vector<double>& marks, const std::vector<double>& corners, double turn,
+                 Pairs& pairs) {
+    pairWithMiddles(marks, corners, turn, 0, pairs);
+    pairWithMiddles(corners, marks, -turn, 1, pairs);
+    const Pairs middles = pairs;
+    for (const double corner : corners) {
+        const Nearest mark = nearestTo(marks, corner - turn);
+        const Nearest back = nearestTo(corners, marks[mark.which] + turn);
+        if (corners[back.which] != corner || 2.0 * mark.by > std::min(mark.next, back.next) ||
+            std::any_of(middles.begin(), middles.end(), [&](const auto& pair) {
+                return pair[0] == marks[mark.which] || pair[1] == corner;
+            })) {
+            continue;
+        }
+        pairs.push_back({marks[mark.which], corner});
     }
 }
 
@@ -364,6 +387,70 @@ Vec2 LoftOutline::runs(double place) const {
                                   : curve.sweep / (m_starts[i + 1] - m_starts[i]));
 }
 
+double LoftOutline::nearestTo(const Vec2& point) const {
+    double best = 0.0, least = std::numeric_limits<double>::infinity();
+    for (std::size_t i = 0; i < m_loop.curves.size(); ++i) {
+        const LoopCurve& curve = m_loop.curves[i];
+        const auto offer = [&](double f, const Vec2& at) {
+            const double by = at.distanceTo(point);
+            if (by >= least) return;
+            least = by;
+            best = m_starts[i] + f * (m_starts[i + 1] - m_starts[i]);
+        };
+        if (!curve.curved()) {
+            const Vec2 run = curve.end - curve.start;
+            const double f =
+                std::clamp((point - curve.start).dot(run) / run.lengthSquared(), 0.0, 1.0);
+            offer(f, curve.start + run * f);
+            continue;
+        }
+        // From where it comes nearer to where it goes farther, between places that are closer than
+        // it turns.
+        const auto away = [&](double f) {
+            const double own = curve.ownAt(f);
+            return (curve.ownPoint(own) - point).dot(curve.ownRun(own)) *
+                   (curve.forward ? 1.0 : -1.0);
+        };
+        std::vector<double> places{0.0};
+        const std::vector<double> parts = partsOf(curve);
+        for (std::size_t k = 1; k < parts.size(); ++k) {
+            constexpr int kEach = 8;
+            for (int n = 1; n <= kEach; ++n) {
+                places.push_back(parts[k - 1] + (parts[k] - parts[k - 1]) * n / kEach);
+            }
+        }
+        double before = away(0.0);
+        offer(0.0, curve.ownPoint(curve.ownAt(0.0)));
+        for (std::size_t k = 1; k < places.size(); ++k) {
+            const double after = away(places[k]);
+            offer(places[k], curve.ownPoint(curve.ownAt(places[k])));
+            if (before < 0.0 && after > 0.0) {
+                double low = places[k - 1], high = places[k];
+                for (int n = 0; n < 60 && high - low > 1e-16; ++n) {
+                    const double mid = 0.5 * (low + high);
+                    (away(mid) < 0.0 ? low : high) = mid;
+                }
+                offer(low, curve.ownPoint(curve.ownAt(low)));
+            }
+            before = after;
+        }
+    }
+    return wrapped(best);
+}
+
+bool LoftOutline::isSharpAt(double place) const {
+    const std::size_t after = curveAt(place);
+    if (isWhole() || m_starts[after] != wrapped(place)) return false;
+    const auto way = [&](std::size_t i, bool isEnd) {
+        const LoopCurve& curve = m_loop.curves[i];
+        if (!curve.curved()) return curve.end - curve.start;
+        return curve.ownRun(curve.ownAt(isEnd ? 1.0 : 0.0)) * (curve.forward ? 1.0 : -1.0);
+    };
+    const std::size_t n = m_loop.curves.size();
+    const Vec2 to = way((after + n - 1) % n, true), from = way(after, false);
+    return std::abs(std::atan2(to.cross(from), to.dot(from))) > kSmoothTurn;
+}
+
 double across(const Pairs& pairs, double place, std::size_t from) {
     const std::size_t to = 1 - from;
     const double start = pairs.front()[from];
@@ -396,23 +483,67 @@ Pairs matched(const LoftOutline& a, const std::vector<double>& marks, const Loft
         return inOrder(std::move(pairs));
     }
     const double turn = turnBetween(sideA, sideB);
-    if (!marks.empty() && !cornersB.empty()) {
-        pairWithMiddles(marks, cornersB, turn, 0, pairs);
-        pairWithMiddles(cornersB, marks, -turn, 1, pairs);
-        const Pairs middles = pairs;
-        for (const double corner : cornersB) {
-            const Nearest mark = nearestTo(marks, corner - turn);
-            const Nearest back = nearestTo(cornersB, marks[mark.which] + turn);
-            if (cornersB[back.which] != corner || 2.0 * mark.by > std::min(mark.next, back.next) ||
-                std::any_of(middles.begin(), middles.end(), [&](const auto& pair) {
-                    return pair[0] == marks[mark.which] || pair[1] == corner;
-                })) {
-                continue;
-            }
-            pairs.push_back({marks[mark.which], corner});
+    if (!marks.empty() && !cornersB.empty()) pairNearest(marks, cornersB, turn, pairs);
+    if (pairs.empty()) pairs.push_back({0.0, wrapped(turn)});
+    return inOrder(std::move(pairs));
+}
+
+Pairs matchedThrough(Pairs held, const std::vector<double>& marks, const LoftOutline& b) {
+    held = inOrder(std::move(held));
+    // Both as places of the first, from the first held one on, and beside those of the next what
+    // they are there.
+    const double start = held.front()[0];
+    std::vector<double> ends, ours, theirs;
+    std::map<double, double> onNext;
+    for (const auto& pair : held) {
+        ends.push_back(wrapped(pair[0] - start));
+        onNext.emplace(ends.back(), wrapped(pair[1]));
+    }
+    ours = theirs = ends;
+    for (const double place : marks) {
+        const double at = wrapped(place - start);
+        if (std::find(ends.begin(), ends.end(), at) == ends.end()) ours.push_back(at);
+    }
+    for (const double place : b.corners()) {
+        if (std::any_of(held.begin(), held.end(),
+                        [&](const auto& pair) { return wrapped(pair[1]) == place; })) {
+            continue;
+        }
+        const double at = wrapped(across(held, place, 1) - start);
+        if (onNext.emplace(at, place).second) theirs.push_back(at);
+    }
+    std::sort(ours.begin(), ours.end());
+    std::sort(theirs.begin(), theirs.end());
+    Pairs nearest;
+    pairNearest(ours, theirs, 0.0, nearest);
+    std::sort(nearest.begin(), nearest.end());
+
+    Pairs pairs = held;
+    for (std::size_t i = 0; i < ends.size(); ++i) {
+        const double from = ends[i], to = i + 1 < ends.size() ? ends[i + 1] : 1.0;
+        const auto within = [&](const std::vector<double>& places) {
+            return std::vector<double>(std::upper_bound(places.begin(), places.end(), from),
+                                       std::lower_bound(places.begin(), places.end(), to));
+        };
+        const std::vector<double> one = within(ours), other = within(theirs);
+        const auto add = [&](double at, double on) {
+            const auto known = onNext.find(on);
+            pairs.push_back({wrapped(start + at), known != onNext.end()
+                                                      ? known->second
+                                                      : across(held, wrapped(start + on), 0)});
+        };
+        if (one.size() == other.size()) {
+            for (std::size_t k = 0; k < one.size(); ++k) add(one[k], other[k]);
+            continue;
+        }
+        double last = from;
+        for (const auto& pair : nearest) {
+            // In order round both, or not at all.
+            if (!(pair[0] > from && pair[0] < to && pair[1] > last && pair[1] < to)) continue;
+            add(pair[0], pair[1]);
+            last = pair[1];
         }
     }
-    if (pairs.empty()) pairs.push_back({0.0, wrapped(turn)});
     return inOrder(std::move(pairs));
 }
 

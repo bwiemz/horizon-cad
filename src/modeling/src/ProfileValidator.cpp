@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <initializer_list>
 #include <iomanip>
 #include <locale>
 #include <memory>
@@ -223,11 +224,32 @@ static bool pointsMatch(const Vec2& a, const Vec2& b, double tolerance) {
     return (dx * dx + dy * dy) <= tolerance * tolerance;
 }
 
-std::string describePoint(const Vec2& p) {
+namespace {
+
+/// "(3, 4.5)": where a value is nothing but what the others' rounding leaves, 0 is said of it.
+std::string describeValues(std::initializer_list<double> values) {
+    double most = 0.0;
+    for (const double value : values) most = std::max(most, std::abs(value));
     std::ostringstream out;
     out.imbue(std::locale::classic());
-    out << '(' << std::setprecision(6) << p.x << ", " << p.y << ')';
+    out << std::setprecision(6);
+    const char* before = "(";
+    for (const double value : values) {
+        out << before << (std::abs(value) <= 1e-12 * most ? 0.0 : value);
+        before = ", ";
+    }
+    out << ')';
     return out.str();
+}
+
+}  // namespace
+
+std::string describePoint(const Vec2& p) {
+    return describeValues({p.x, p.y});
+}
+
+std::string describePoint(const math::Vec3& p) {
+    return describeValues({p.x, p.y, p.z});
 }
 
 // ---------------------------------------------------------------------------

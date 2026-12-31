@@ -9,6 +9,7 @@
 
 #include "horizon/drafting/DraftEntity.h"
 #include "horizon/math/Vec2.h"
+#include "horizon/math/Vec3.h"
 #include "horizon/modeling/ProfileValidator.h"
 
 namespace hz::model {
@@ -43,5 +44,7 @@ const char* kindOf(const draft::DraftEntity& entity);
 
 /// "(3, 4.5)": a point for a message, as a user would read it off the grid.
 std::string describePoint(const math::Vec2& p);
+/// "(3, 4.5, 0)": the same of a point in space.
+std::string describePoint(const math::Vec3& p);
 
 }  // namespace hz::model

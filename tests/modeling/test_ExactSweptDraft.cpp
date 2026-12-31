@@ -56,6 +56,9 @@ const std::map<std::string, std::string> kRefused = {
     {"a rod out of a spline at an angle", kEnds},
     {"a rod from a spline to a spline", kEnds},
     {"a rod cut at a slant on a spline", kEnds},
+    {"a pipe round a bend along one", kEnds},
+    {"a pipe round a bend between two", kEnds},
+    {"a vase through three, straight", kParts},
 };
 
 class ExactSweptDraft : public ::testing::TestWithParam<std::size_t> {};

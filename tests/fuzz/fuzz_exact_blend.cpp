@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "ExactBlendOracle.h"
+#include "ExactGuideRandom.h"
 #include "ExactShapes.h"
 #include "ExactSweepRandom.h"
 #include "ExactSweptRandom.h"
@@ -46,15 +47,22 @@ constexpr int kPlaces = 16;
 /// three seconds in a release build. One of a part of fitted surfaces can take as long by itself.
 constexpr std::size_t kWork = 18'000'000;
 
-/// A loft or a sweep as the tests draw them, of the two next bytes; the one after them is how wild
-/// it is, or whether it goes along splines too. Null where it cannot be made.
-SolidPtr swept(Reader& in, bool isLoft) {
+/// What swept() makes.
+enum class Kind { Loft, Guided, Sweep };
+
+/// A loft, one along guides or a sweep as the tests draw them, of the two next bytes; the one after
+/// them is how wild it is, or whether it goes along splines too. Null where it cannot be made.
+SolidPtr swept(Reader& in, Kind kind) {
     const unsigned high = in.byte();
     const unsigned seed = 256 * high + in.byte();
     const double wild = in.byte() / 255.0;
     std::string why;
     SolidPtr made;
-    if (isLoft) {
+    if (kind == Kind::Guided) {
+        std::mt19937 rng(seed);
+        const auto drawn = hz::swept_cases::randomGuided(rng, wild);
+        made = hz::model::exact::loft(drawn.sections, drawn.guides, drawn.between, "a", &why);
+    } else if (kind == Kind::Loft) {
         std::mt19937 rng(seed);
         const auto drawn = hz::swept_cases::randomLoft(rng, wild).drawn;
         made = hz::model::exact::loft(drawn.sections, drawn.between, "a", &why);
@@ -68,14 +76,16 @@ SolidPtr swept(Reader& in, bool isLoft) {
 
 /// A solid, what comes of two, or a loft or a sweep.
 SolidPtr part(Reader& in) {
-    const int kind = in.byte() % 4;
-    if (kind >= 2) return swept(in, kind == 2);
+    const int first = in.byte();
+    const int kind = first % 4;
+    if (kind == 3) return swept(in, Kind::Sweep);
+    if (kind == 2) return swept(in, first < 128 ? Kind::Loft : Kind::Guided);
     const bool two = kind == 1;
-    const std::optional<Shape> first = shape(in, nullptr);
-    if (!first) return nullptr;
-    SolidPtr a = named(*first, 0);
+    const std::optional<Shape> one = shape(in, nullptr);
+    if (!one) return nullptr;
+    SolidPtr a = named(*one, 0);
     if (a == nullptr || !two) return a;
-    const std::optional<Shape> second = shape(in, &*first);
+    const std::optional<Shape> second = shape(in, &*one);
     if (!second) return nullptr;
     const auto type = static_cast<BooleanType>(in.byte() % 3);
     const SolidPtr b = named(*second, 1);

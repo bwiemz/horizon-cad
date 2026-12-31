@@ -18,6 +18,7 @@
 #include "ExactBooleanCases.h"
 #include "ExactBooleanResults.h"
 #include "ExactSweptCases.h"
+#include "ExactSweptLooks.h"
 #include "ExactSweptRandom.h"
 #include "exactblend/Folds.h"
 #include "horizon/geometry/surfaces/NurbsSurface.h"
@@ -66,64 +67,6 @@ BooleanResult asResult(SolidPtr solid) {
 /// Expects @p solid to be sound: exact all over, each name once.
 void expectSound(SolidPtr solid) {
     hz::boolean_cases::expectSound(asResult(std::move(solid)), 1);
-}
-
-/// The kinds of the faces of @p solid but its two ends.
-Faces sidesOf(const topo::Solid& solid) {
-    Faces found;
-    for (const topo::Face& face : solid.faces()) {
-        const std::string& name = face.topoId.tag();
-        if (name == "loft/cap_bottom" || name == "loft/cap_top") continue;
-        switch (face.exactSurface->kind()) {
-            case geo::SurfaceKind::Plane:
-                ++found.flat;
-                break;
-            case geo::SurfaceKind::Cylinder:
-                ++found.cylinders;
-                break;
-            case geo::SurfaceKind::Cone:
-                ++found.cones;
-                break;
-            case geo::SurfaceKind::Torus:
-                ++found.rings;
-                break;
-            default:
-                ++found.splines;
-        }
-    }
-    return found;
-}
-
-/// How far @p point is from the nearest face of @p solid, its ends aside.
-double fromSides(const topo::Solid& solid, const Vec3& point) {
-    double least = 1e300;
-    for (const topo::Face& face : solid.faces()) {
-        if (face.topoId.tag().find("/cap_") != std::string::npos) continue;
-        const auto uv = face.exactSurface->invert(point);
-        least = std::min(least, face.exactSurface->evaluate(uv.x, uv.y).distanceTo(point));
-    }
-    return least;
-}
-
-/// Places along an entity of a section, its ends among them.
-std::vector<Vec2> alongOf(const hz::draft::DraftEntity& entity) {
-    std::vector<Vec2> at;
-    constexpr int kPlaces = 8;
-    for (int i = 0; i <= kPlaces; ++i) {
-        const double f = static_cast<double>(i) / kPlaces;
-        const auto on = [&](Vec2 middle, double radius, double angle) {
-            return middle + Vec2(std::cos(angle), std::sin(angle)) * radius;
-        };
-        if (const auto* line = dynamic_cast<const hz::draft::DraftLine*>(&entity)) {
-            at.push_back(line->start() + (line->end() - line->start()) * f);
-        } else if (const auto* arc = dynamic_cast<const hz::draft::DraftArc*>(&entity)) {
-            at.push_back(
-                on(arc->center(), arc->radius(), arc->startAngle() + arc->sweepAngle() * f));
-        } else if (const auto* round = dynamic_cast<const hz::draft::DraftCircle*>(&entity)) {
-            at.push_back(on(round->center(), round->radius(), 2 * kPi * f));
-        }
-    }
-    return at;
 }
 
 std::vector<LoftCase> catalogue(double size) {

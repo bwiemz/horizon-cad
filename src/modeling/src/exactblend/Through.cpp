@@ -139,7 +139,7 @@ public:
             const auto bend = std::find_if(course.bends.begin(), course.bends.end(),
                                            [cut](const Bend& each) { return each.at == cut; });
             const int smooth = bend == course.bends.end() ? kSmoothest : bend->smooth;
-            between.insert(between.end(), timesFor(std::max(smooth, 1)), cut);
+            between.insert(between.end(), timesFor(smooth), cut);
         }
         m_knots.assign(kDegree + 1, course.from);
         m_knots.insert(m_knots.end(), between.begin(), between.end());
@@ -537,40 +537,48 @@ Course courseOfKnots(const std::vector<double>& knots, int degree, int less) {
 
 namespace {
 
-/// How many derivatives what is moved off @p surface along its normals has at its seam along u, or
-/// v; nothing where it does not close that way, or has a crease there.
-std::optional<int> smoothAtSeam(const geo::NurbsSurface& surface, bool alongU) {
-    if (!(alongU ? surface.closedU() : surface.closedV())) return std::nullopt;
+/// How many derivatives what is moved off @p surface along its normals has, one or none, where it
+/// goes along u, or v, from @p end on to @p start, which are one place of it; nothing where it has
+/// a crease there. What is less apart than @p same of it is the same.
+std::optional<int> smoothFrom(const geo::NurbsSurface& surface, bool alongU, double end,
+                              double start, double same) {
     const geo::Interval on = alongU ? surface.uRange() : surface.vRange();
     const geo::Interval across = alongU ? surface.vRange() : surface.uRange();
     const auto at = [&](double t, double other) {
         return alongU ? surface.derivatives(t, other) : surface.derivatives(other, t);
     };
-    int smooth = kSmoothest;
+    int smooth = 1;
     for (int i = 0; i <= 2 * kLines; ++i) {
         const double other = across.min + (across.max - across.min) * i / (2 * kLines);
-        const geo::SurfaceDerivatives start = at(on.min, other);
-        const geo::SurfaceDerivatives end = at(on.max, other);
-        const Vec3 one = start.du.cross(start.dv);
-        const Vec3 two = end.du.cross(end.dv);
+        const geo::SurfaceDerivatives after = at(start, other);
+        const geo::SurfaceDerivatives before = at(end, other);
+        const Vec3 one = after.du.cross(after.dv);
+        const Vec3 two = before.du.cross(before.dv);
         const double size = one.length() * two.length();
         if (!(size > 0.0)) continue;  // a pole
-        constexpr double kSame = 1e-9;
-        if (!(one.cross(two).length() <= kSame * size) || !(one.dot(two) > 0.0)) {
+        if (!(one.cross(two).length() <= same * size) || !(one.dot(two) > 0.0)) {
             return std::nullopt;
         }
-        const auto isSame = [](const Vec3& a, const Vec3& b, double least) {
-            return a.distanceTo(b) <= kSame * std::max({a.length(), b.length(), least});
+        const auto isSame = [same](const Vec3& a, const Vec3& b, double least) {
+            return a.distanceTo(b) <= same * std::max({a.length(), b.length(), least});
         };
-        const Vec3& by = alongU ? start.du : start.dv;
+        const Vec3& by = alongU ? after.du : after.dv;
         // Its normal has one derivative less than it has, and more than two are not looked for.
-        const bool isBent = !isSame(by, alongU ? end.du : end.dv, 0.0) ||
-                            !isSame(alongU ? start.duu : start.dvv, alongU ? end.duu : end.dvv,
-                                    by.length() / (on.max - on.min)) ||
-                            !isSame(start.duv, end.duv, 0.0);
-        smooth = std::min(smooth, isBent ? 0 : 1);
+        const bool isBent =
+            !isSame(by, alongU ? before.du : before.dv, 0.0) ||
+            !isSame(alongU ? after.duu : after.dvv, alongU ? before.duu : before.dvv,
+                    by.length() / (on.max - on.min)) ||
+            !isSame(after.duv, before.duv, 0.0);
+        if (isBent) smooth = 0;
     }
     return smooth;
+}
+
+/// The same at its seam along u, or v; nothing where it does not close that way.
+std::optional<int> smoothAtSeam(const geo::NurbsSurface& surface, bool alongU) {
+    if (!(alongU ? surface.closedU() : surface.closedV())) return std::nullopt;
+    const geo::Interval on = alongU ? surface.uRange() : surface.vRange();
+    return smoothFrom(surface, alongU, on.max, on.min, 1e-9);
 }
 
 /// What @p surface is along u, or v, taken from @p from to @p to, which may be past its ends, where
@@ -633,6 +641,12 @@ Course courseOff(const geo::NurbsSurface& surface, bool alongU, const geo::Inter
     Course all = courseOfKnots(alongU ? surface.knotsU() : surface.knotsV(),
                                alongU ? surface.degreeU() : surface.degreeV(), 1);
     all.closes = smoothAtSeam(surface, alongU);
+    // Where its knots do not say that it is smooth, it is looked at.
+    for (Bend& bend : all.bends) {
+        if (bend.smooth > 1) continue;
+        const double by = 1e-9 * (all.to - all.from);
+        bend.smooth = smoothFrom(surface, alongU, bend.at - by, bend.at + by, 1e-6).value_or(1);
+    }
     if (alongU ? surface.closedU() : surface.closedV()) {
         all.like = likeOf(surface, alongU, all.from, all.to);
         return all;
