@@ -154,6 +154,7 @@ public:
 private:
     static std::vector<Held> heldBy(const std::vector<Followed>& guides) {
         std::vector<Held> held;
+        held.reserve(guides.size());
         for (const Followed& guide : guides) {
             held.push_back({guide.places, std::vector<bool>(guide.places.size() - 1, false)});
         }
@@ -177,7 +178,7 @@ private:
         std::vector<Held> held = m_laid.held();
         for (;;) {
             m_laid = Laid(sections, m_tolerance.linear, held);
-            const std::vector<Columns> columns =
+            std::vector<Columns> columns =
                 goesStraight ? m_laid.join() : std::vector<Columns>{m_laid.joinAll()};
             if (m_guides.empty()) return columns;
             bool isDone = true;
