@@ -2830,7 +2830,7 @@ Los detalles están en el registro:
 <context>
     <name>hz::ui::EdgeRadiiTable</name>
     <message>
-        <location filename="../src/ui/src/EdgeRadiiTable.cpp" line="+52"/>
+        <location filename="../src/ui/src/EdgeRadiiTable.cpp" line="+55"/>
         <source>Between two places the radius changes evenly. A place on the way is the part of the edge&apos;s length before it: 0 is its start, 1 its end.</source>
         <translation type="unfinished">Entre dos posiciones el radio cambia de manera uniforme. Una posición intermedia es la parte de la longitud de la arista que queda antes de ella: 0 es el inicio y 1 el final.</translation>
     </message>
@@ -2851,7 +2851,7 @@ Los detalles están en el registro:
     </message>
     <message>
         <location line="+0"/>
-        <location line="+152"/>
+        <location line="+154"/>
         <source>Radius</source>
         <translation type="unfinished">Radio</translation>
     </message>
@@ -5628,13 +5628,13 @@ empezar a construir su pieza.</translation>
         <location line="+281"/>
         <location line="+298"/>
         <location line="+938"/>
-        <location line="+599"/>
+        <location line="+606"/>
         <location line="+13"/>
         <source>Ready</source>
         <translation type="unfinished">Listo</translation>
     </message>
     <message>
-        <location line="-3377"/>
+        <location line="-3384"/>
         <source>Cancel</source>
         <translation type="unfinished">Cancelar</translation>
     </message>
@@ -6706,7 +6706,7 @@ Masa: %1 g</translation>
         <translation type="unfinished">%1 ya no existe: no se ha modificado</translation>
     </message>
     <message>
-        <location line="+40"/>
+        <location line="+47"/>
         <source>%1 cannot use the value given for: %2</source>
         <translation type="unfinished">%1 no puede usar el valor indicado para: %2</translation>
     </message>
@@ -6731,7 +6731,7 @@ Masa: %1 g</translation>
         <translation type="unfinished">Reconstrucción cancelada: el modelo está como antes del último cambio.</translation>
     </message>
     <message>
-        <location line="-3393"/>
+        <location line="-3400"/>
         <source>0 selected</source>
         <translation>0 seleccionado</translation>
     </message>
@@ -6789,7 +6789,7 @@ Masa: %1 g</translation>
 <context>
     <name>hz::ui::PartCommands</name>
     <message>
-        <location filename="../src/ui/src/PartCommands.cpp" line="+50"/>
+        <location filename="../src/ui/src/PartCommands.cpp" line="+51"/>
         <source>%1 works on a part; open or create one</source>
         <translation type="unfinished">%1 actúa sobre una pieza; abra o cree una</translation>
     </message>
@@ -6800,20 +6800,20 @@ Masa: %1 g</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+251"/>
+        <location line="+276"/>
         <location line="+13"/>
         <source>y:</source>
         <translation type="unfinished">y:</translation>
     </message>
     <message>
-        <location line="-263"/>
-        <location line="+251"/>
+        <location line="-288"/>
+        <location line="+276"/>
         <location line="+13"/>
         <source>z:</source>
         <translation type="unfinished">z:</translation>
     </message>
     <message>
-        <location line="-262"/>
+        <location line="-287"/>
         <source>Standing along:</source>
         <translation type="unfinished">Orientado según:</translation>
     </message>
@@ -6845,12 +6845,12 @@ Masa: %1 g</translation>
     <message>
         <location line="+0"/>
         <location line="+7"/>
-        <location line="+458"/>
+        <location line="+483"/>
         <source>Radius:</source>
         <translation type="unfinished">Radio:</translation>
     </message>
     <message>
-        <location line="-465"/>
+        <location line="-490"/>
         <location line="+17"/>
         <source>Height:</source>
         <translation type="unfinished">Altura:</translation>
@@ -6896,28 +6896,38 @@ Masa: %1 g</translation>
         <translation type="unfinished">Perfil %1</translation>
     </message>
     <message>
-        <location line="+16"/>
+        <location line="+19"/>
         <source>on the plane through %1</source>
         <translation type="unfinished">en el plano que pasa por %1</translation>
     </message>
     <message>
-        <location line="+3"/>
+        <location line="+6"/>
         <source>A loft joins two or more sketches: make them first</source>
         <translation type="unfinished">Un recubrimiento une dos o más croquis: créelos primero</translation>
     </message>
     <message>
         <location line="+3"/>
-        <location line="+23"/>
+        <location line="+42"/>
         <source>Loft</source>
         <translation type="unfinished">Recubrimiento</translation>
     </message>
     <message>
-        <location line="-22"/>
+        <location line="-41"/>
         <source>Sections, in order:</source>
         <translation type="unfinished">Secciones, en orden:</translation>
     </message>
     <message>
-        <location line="+4"/>
+        <location line="+3"/>
+        <source>Along guide curves:</source>
+        <translation type="unfinished">A lo largo de curvas guía:</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Sketches of curves for the sides to follow: each touches the outline of every section, from the first to the last</source>
+        <translation type="unfinished">Croquis de curvas que siguen los lados: cada una toca el contorno de todas las secciones, de la primera a la última</translation>
+    </message>
+    <message>
+        <location line="+6"/>
         <source>Between sections:</source>
         <translation type="unfinished">Entre secciones:</translation>
     </message>
@@ -6937,7 +6947,12 @@ Masa: %1 g</translation>
         <translation type="unfinished">Recubrimiento no añadido: elija dos o más secciones</translation>
     </message>
     <message>
-        <location line="+23"/>
+        <location line="+11"/>
+        <source>Loft not added: %1 is chosen as a section and as a guide</source>
+        <translation type="unfinished">Recubrimiento no añadido: %1 está elegido como sección y como guía</translation>
+    </message>
+    <message>
+        <location line="+24"/>
         <source>A sweep takes a profile sketch along a path sketch: make them first</source>
         <translation type="unfinished">Un barrido lleva un croquis de perfil a lo largo de un croquis de trayecto: créelos primero</translation>
     </message>

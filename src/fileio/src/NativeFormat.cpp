@@ -933,6 +933,13 @@ static json buildDocumentRoot(const doc::Document& doc, bool includeTessellation
                 if (sk) sectionIds.push_back(sk->id());
             }
             fObj["sketchIds"] = sectionIds;
+            if (!loft->guides().empty()) {
+                json guideIds = json::array();
+                for (const auto& sk : loft->guides()) {
+                    if (sk) guideIds.push_back(sk->id());
+                }
+                fObj["guideSketchIds"] = guideIds;
+            }
             fObj["between"] =
                 loft->between() == model::exact::Between::Smooth ? "smooth" : "straight";
         } else if (const auto* sweep = dynamic_cast<const doc::SweepFeature*>(feat)) {
@@ -1755,7 +1762,18 @@ static bool loadDocumentRoot(const json& root, int fileVersion, doc::Document& d
                                                     std::to_string(sections.size()) +
                                                     " could be found");
                     }
-                    auto feat = std::make_unique<doc::LoftFeature>(std::move(sections));
+                    // Without one of its guides it would be of another shape.
+                    std::vector<std::shared_ptr<doc::Sketch>> guides;
+                    if (fObj.contains("guideSketchIds")) {
+                        for (const auto& idJson : fObj.at("guideSketchIds")) {
+                            guides.push_back(findSketch(idFrom(idJson)));
+                            if (!guides.back()) {
+                                throw std::invalid_argument("a sketch that guides it is missing");
+                            }
+                        }
+                    }
+                    auto feat =
+                        std::make_unique<doc::LoftFeature>(std::move(sections), std::move(guides));
                     // Every loft was straight before format 36, which says of each which it is.
                     const json between = fileVersion > kLastFormatLoftedInFacets
                                              ? fObj.value("between", json())

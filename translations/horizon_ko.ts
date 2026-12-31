@@ -2817,7 +2817,7 @@ Details are in the log:
 <context>
     <name>hz::ui::EdgeRadiiTable</name>
     <message>
-        <location filename="../src/ui/src/EdgeRadiiTable.cpp" line="+52"/>
+        <location filename="../src/ui/src/EdgeRadiiTable.cpp" line="+55"/>
         <source>Between two places the radius changes evenly. A place on the way is the part of the edge&apos;s length before it: 0 is its start, 1 its end.</source>
         <translation type="unfinished">두 위치 사이에서 반지름은 일정하게 변합니다. 중간 위치는 모서리 길이 중 그 앞에 있는 비율입니다: 0은 시작점, 1은 끝점입니다.</translation>
     </message>
@@ -2838,7 +2838,7 @@ Details are in the log:
     </message>
     <message>
         <location line="+0"/>
-        <location line="+152"/>
+        <location line="+154"/>
         <source>Radius</source>
         <translation type="unfinished">반지름</translation>
     </message>
@@ -5605,13 +5605,13 @@ begin building your part.</source>
         <location line="+281"/>
         <location line="+298"/>
         <location line="+938"/>
-        <location line="+599"/>
+        <location line="+606"/>
         <location line="+13"/>
         <source>Ready</source>
         <translation type="unfinished">준비</translation>
     </message>
     <message>
-        <location line="-3377"/>
+        <location line="-3384"/>
         <source>Cancel</source>
         <translation type="unfinished">취소</translation>
     </message>
@@ -6678,7 +6678,7 @@ Mass: %1 g</source>
         <translation type="unfinished">%1이(가) 더 이상 없습니다: 변경하지 않았습니다</translation>
     </message>
     <message>
-        <location line="+40"/>
+        <location line="+47"/>
         <source>%1 cannot use the value given for: %2</source>
         <translation type="unfinished">%1에서 지정한 값을 사용할 수 없는 항목: %2</translation>
     </message>
@@ -6703,7 +6703,7 @@ Mass: %1 g</source>
         <translation type="unfinished">다시 빌드가 취소되었습니다: 모델은 마지막 변경 전 상태입니다.</translation>
     </message>
     <message>
-        <location line="-3393"/>
+        <location line="-3400"/>
         <source>0 selected</source>
         <translation>0개 선택됨</translation>
     </message>
@@ -6761,7 +6761,7 @@ Mass: %1 g</source>
 <context>
     <name>hz::ui::PartCommands</name>
     <message>
-        <location filename="../src/ui/src/PartCommands.cpp" line="+50"/>
+        <location filename="../src/ui/src/PartCommands.cpp" line="+51"/>
         <source>%1 works on a part; open or create one</source>
         <translation type="unfinished">%1은(는) 부품에서 사용합니다. 부품을 열거나 새로 만드십시오</translation>
     </message>
@@ -6772,20 +6772,20 @@ Mass: %1 g</source>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+251"/>
+        <location line="+276"/>
         <location line="+13"/>
         <source>y:</source>
         <translation type="unfinished">y:</translation>
     </message>
     <message>
-        <location line="-263"/>
-        <location line="+251"/>
+        <location line="-288"/>
+        <location line="+276"/>
         <location line="+13"/>
         <source>z:</source>
         <translation type="unfinished">z:</translation>
     </message>
     <message>
-        <location line="-262"/>
+        <location line="-287"/>
         <source>Standing along:</source>
         <translation type="unfinished">세우는 방향:</translation>
     </message>
@@ -6817,12 +6817,12 @@ Mass: %1 g</source>
     <message>
         <location line="+0"/>
         <location line="+7"/>
-        <location line="+458"/>
+        <location line="+483"/>
         <source>Radius:</source>
         <translation type="unfinished">반지름:</translation>
     </message>
     <message>
-        <location line="-465"/>
+        <location line="-490"/>
         <location line="+17"/>
         <source>Height:</source>
         <translation type="unfinished">높이:</translation>
@@ -6868,28 +6868,38 @@ Mass: %1 g</source>
         <translation type="unfinished">프로파일 %1</translation>
     </message>
     <message>
-        <location line="+16"/>
+        <location line="+19"/>
         <source>on the plane through %1</source>
         <translation type="unfinished">%1을(를) 지나는 평면 위</translation>
     </message>
     <message>
-        <location line="+3"/>
+        <location line="+6"/>
         <source>A loft joins two or more sketches: make them first</source>
         <translation type="unfinished">로프트는 두 개 이상의 스케치를 연결합니다: 먼저 스케치를 만드십시오</translation>
     </message>
     <message>
         <location line="+3"/>
-        <location line="+23"/>
+        <location line="+42"/>
         <source>Loft</source>
         <translation type="unfinished">로프트</translation>
     </message>
     <message>
-        <location line="-22"/>
+        <location line="-41"/>
         <source>Sections, in order:</source>
         <translation type="unfinished">단면 (순서대로):</translation>
     </message>
     <message>
-        <location line="+4"/>
+        <location line="+3"/>
+        <source>Along guide curves:</source>
+        <translation type="unfinished">안내 곡선을 따라:</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Sketches of curves for the sides to follow: each touches the outline of every section, from the first to the last</source>
+        <translation type="unfinished">측면이 따라갈 곡선의 스케치: 각 곡선은 첫 단면부터 마지막 단면까지 모든 단면의 윤곽에 닿습니다</translation>
+    </message>
+    <message>
+        <location line="+6"/>
         <source>Between sections:</source>
         <translation type="unfinished">단면 사이:</translation>
     </message>
@@ -6909,7 +6919,12 @@ Mass: %1 g</source>
         <translation type="unfinished">로프트를 추가하지 않았습니다: 단면을 두 개 이상 선택하십시오</translation>
     </message>
     <message>
-        <location line="+23"/>
+        <location line="+11"/>
+        <source>Loft not added: %1 is chosen as a section and as a guide</source>
+        <translation type="unfinished">로프트를 추가하지 않았습니다: %1이(가) 단면과 안내 곡선으로 모두 선택되었습니다</translation>
+    </message>
+    <message>
+        <location line="+24"/>
         <source>A sweep takes a profile sketch along a path sketch: make them first</source>
         <translation type="unfinished">스윕은 프로파일 스케치를 경로 스케치를 따라 이동합니다: 먼저 스케치를 만드십시오</translation>
     </message>

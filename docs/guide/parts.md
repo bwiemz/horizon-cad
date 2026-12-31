@@ -30,7 +30,7 @@ it.
 | **Box, Cylinder, Sphere, Cone, Torus** | Their sizes; where they stand (x, y, z) and which way they point. |
 | **Extrude** (**Ctrl+Shift+E**) | The distance, and how far it goes: to the distance, both ways, through all, or up to a face. Which way (out of the sketch or reversed). |
 | **Revolve** (**Ctrl+Shift+R**) | The angle (up to 360°), and the axis: the sketch's vertical (Y) or horizontal (X) axis through its origin. |
-| **Loft...** | Two or more sketches, in order; the solid passes through each. They need not have as many corners: a circle can go to a square. Through three or more, how it goes between them: **Smooth**, in one flowing shape, or **Straight between sections**, with an edge at each. |
+| **Loft...** | Two or more sketches, in order; the solid passes through each. They need not have as many corners: a circle can go to a square. Through three or more, how it goes between them: **Smooth**, in one flowing shape, or **Straight between sections**, with an edge at each. Where the part has a sketch that is no closed outline, the curves it goes **along** (see *A loft along guide curves* below). |
 | **Sweep...** | A profile sketch and a path sketch; the profile is carried along the path, square to it, with any holes it has. The path may have lines, arcs and splines, drawn in any order, that join end to end; it may close on itself, as a frame does, or go through the profile, which is then carried both ways from there. One with a gap or a branch is refused, with the place; so is a bend tighter than the profile reaches. |
 | **Hole** | The face and the point (the point is moved onto the face), the type (simple, counterbored or countersunk), how far (to a depth, through all, or up to a face), the diameter and depth, and the drill point's angle (0 for a flat bottom). |
 | **Base Flange** (Sheet Metal) | An open sketch of lines (an L, a U, a Z: lines or an open polyline, end to end), and the sheet's thickness, its inside bend radius, its K-factor (where the neutral axis lies, 0 to 1; 0.44 suits most steel), its width along the sketch's normal, and which side of the lines the material is on. Each corner becomes a bend. The lines are one surface of the sheet: the outside of a bend that turns toward the material. |
@@ -68,6 +68,35 @@ and the coordinates of both.
 Double-click the fillet in the Feature Tree to change any of the radii and
 places. The radius cannot change at a corner where three or more rounded edges
 meet; the fillet then says which edge it is.
+
+### A loft along guide curves
+
+A loft goes from section to section by itself. To say where its sides are to be
+in between, draw them: a **guide** is a curve that a side goes along, such as
+the outline of a bottle seen from the front, or the edge of a hull.
+
+1. Make the sections, each a closed outline on a plane of its own.
+2. On a plane that crosses them all, sketch the guide: an arc, a spline, or lines
+   and arcs that run smoothly into one another. It has to touch the outline of
+   every section, and may go on past the first and the last. **Project Edges**
+   and the snaps help to put its ends on them.
+3. **Model ▸ Loft...**, check the sections, and check the sketch under **Along
+   guide curves**.
+
+A sketch may hold several guides that do not touch, so the left and right side of
+a vase can be one sketch.
+
+- **One** guide takes the outline along with it, at the size it has.
+- **Two** also turn it and make it larger or smaller: a circle between them
+  stays a circle.
+- **Three or more** stretch it too, so a circle becomes an oval where they say
+  so.
+- Guides also say what goes with what: the places where one touches the sections
+  are joined to one another.
+
+A guide may turn a corner only at a section, in a loft that is straight between
+its sections. If a guide misses a section, turns back or meets another, the loft
+says which guide and where. Change a guide's sketch, and the loft follows.
 
 **Model ▸ Datum** adds reference geometry: a plane (from a face or a
 principal plane, offset and turned), an axis or a point. Datums are drawn

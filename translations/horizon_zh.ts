@@ -2817,7 +2817,7 @@ Details are in the log:
 <context>
     <name>hz::ui::EdgeRadiiTable</name>
     <message>
-        <location filename="../src/ui/src/EdgeRadiiTable.cpp" line="+52"/>
+        <location filename="../src/ui/src/EdgeRadiiTable.cpp" line="+55"/>
         <source>Between two places the radius changes evenly. A place on the way is the part of the edge&apos;s length before it: 0 is its start, 1 its end.</source>
         <translation type="unfinished">两个位置之间半径均匀变化。中间位置是该位置之前的边长所占的比例：0 为起点，1 为终点。</translation>
     </message>
@@ -2838,7 +2838,7 @@ Details are in the log:
     </message>
     <message>
         <location line="+0"/>
-        <location line="+152"/>
+        <location line="+154"/>
         <source>Radius</source>
         <translation type="unfinished">半径</translation>
     </message>
@@ -5605,13 +5605,13 @@ begin building your part.</source>
         <location line="+281"/>
         <location line="+298"/>
         <location line="+938"/>
-        <location line="+599"/>
+        <location line="+606"/>
         <location line="+13"/>
         <source>Ready</source>
         <translation type="unfinished">就绪</translation>
     </message>
     <message>
-        <location line="-3377"/>
+        <location line="-3384"/>
         <source>Cancel</source>
         <translation type="unfinished">取消</translation>
     </message>
@@ -6678,7 +6678,7 @@ Mass: %1 g</source>
         <translation type="unfinished">%1 已不存在：未作更改</translation>
     </message>
     <message>
-        <location line="+40"/>
+        <location line="+47"/>
         <source>%1 cannot use the value given for: %2</source>
         <translation type="unfinished">%1 无法使用为以下参数指定的值：%2</translation>
     </message>
@@ -6703,7 +6703,7 @@ Mass: %1 g</source>
         <translation type="unfinished">已取消重建：模型保持上次更改之前的状态。</translation>
     </message>
     <message>
-        <location line="-3393"/>
+        <location line="-3400"/>
         <source>0 selected</source>
         <translation>已选择 0 个</translation>
     </message>
@@ -6761,7 +6761,7 @@ Mass: %1 g</source>
 <context>
     <name>hz::ui::PartCommands</name>
     <message>
-        <location filename="../src/ui/src/PartCommands.cpp" line="+50"/>
+        <location filename="../src/ui/src/PartCommands.cpp" line="+51"/>
         <source>%1 works on a part; open or create one</source>
         <translation type="unfinished">%1 用于零件；请打开或创建一个零件</translation>
     </message>
@@ -6772,20 +6772,20 @@ Mass: %1 g</source>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+251"/>
+        <location line="+276"/>
         <location line="+13"/>
         <source>y:</source>
         <translation type="unfinished">y:</translation>
     </message>
     <message>
-        <location line="-263"/>
-        <location line="+251"/>
+        <location line="-288"/>
+        <location line="+276"/>
         <location line="+13"/>
         <source>z:</source>
         <translation type="unfinished">z:</translation>
     </message>
     <message>
-        <location line="-262"/>
+        <location line="-287"/>
         <source>Standing along:</source>
         <translation type="unfinished">竖立方向:</translation>
     </message>
@@ -6817,12 +6817,12 @@ Mass: %1 g</source>
     <message>
         <location line="+0"/>
         <location line="+7"/>
-        <location line="+458"/>
+        <location line="+483"/>
         <source>Radius:</source>
         <translation type="unfinished">半径:</translation>
     </message>
     <message>
-        <location line="-465"/>
+        <location line="-490"/>
         <location line="+17"/>
         <source>Height:</source>
         <translation type="unfinished">高度:</translation>
@@ -6868,28 +6868,38 @@ Mass: %1 g</source>
         <translation type="unfinished">轮廓 %1</translation>
     </message>
     <message>
-        <location line="+16"/>
+        <location line="+19"/>
         <source>on the plane through %1</source>
         <translation type="unfinished">在经过 %1 的平面上</translation>
     </message>
     <message>
-        <location line="+3"/>
+        <location line="+6"/>
         <source>A loft joins two or more sketches: make them first</source>
         <translation type="unfinished">放样需要连接两个或更多草图：请先创建草图</translation>
     </message>
     <message>
         <location line="+3"/>
-        <location line="+23"/>
+        <location line="+42"/>
         <source>Loft</source>
         <translation type="unfinished">放样</translation>
     </message>
     <message>
-        <location line="-22"/>
+        <location line="-41"/>
         <source>Sections, in order:</source>
         <translation type="unfinished">截面（按顺序）:</translation>
     </message>
     <message>
-        <location line="+4"/>
+        <location line="+3"/>
+        <source>Along guide curves:</source>
+        <translation type="unfinished">沿引导线:</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Sketches of curves for the sides to follow: each touches the outline of every section, from the first to the last</source>
+        <translation type="unfinished">供侧面跟随的曲线草图：每条曲线从第一个截面到最后一个截面都与每个截面的轮廓接触</translation>
+    </message>
+    <message>
+        <location line="+6"/>
         <source>Between sections:</source>
         <translation type="unfinished">截面之间:</translation>
     </message>
@@ -6909,7 +6919,12 @@ Mass: %1 g</source>
         <translation type="unfinished">未添加放样：请选择两个或更多截面</translation>
     </message>
     <message>
-        <location line="+23"/>
+        <location line="+11"/>
+        <source>Loft not added: %1 is chosen as a section and as a guide</source>
+        <translation type="unfinished">未添加放样：%1 同时被选为截面和引导线</translation>
+    </message>
+    <message>
+        <location line="+24"/>
         <source>A sweep takes a profile sketch along a path sketch: make them first</source>
         <translation type="unfinished">扫描需要让轮廓草图沿路径草图扫过：请先创建这些草图</translation>
     </message>

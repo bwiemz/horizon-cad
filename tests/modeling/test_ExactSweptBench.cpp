@@ -4,7 +4,8 @@
 //   hz_modeling_tests --gtest_also_run_disabled_tests --gtest_filter='ExactSweptBench*'
 //
 // Each prints the median beside the plan's budget and fails past it. The numbers are in
-// docs/superpowers/plans/2026-12-28-exact-kernel-stage7-one-kernel.md.
+// docs/superpowers/plans/2026-12-28-exact-kernel-stage7-one-kernel.md, and those of lofts along
+// guides in docs/superpowers/specs/2026-11-24-exact-kernel-design.md.
 
 #include <gtest/gtest.h>
 
@@ -16,9 +17,12 @@
 #include <vector>
 
 #include "BenchTimes.h"
+#include "ExactGuideCases.h"
 #include "ExactSweepCases.h"
 #include "ExactSweptCases.h"
 #include "ExactSweptParts.h"
+#include "horizon/drafting/DraftSpline.h"
+#include "horizon/math/Vec2.h"
 #include "horizon/modeling/ExactBlend.h"
 #include "horizon/modeling/ExactLoft.h"
 #include "horizon/modeling/ExactReface.h"
@@ -44,6 +48,39 @@ TEST(ExactSweptBench, DISABLED_ALoftOfUpToTwentyFaces) {
             31);
         // Each more section is another span of every side.
         if (faces <= 20) expectWithin(each.name, took, each.sections.size() > 3 ? 15 : 5);
+    }
+}
+
+// A guide that is a spline has places of its own where it bends otherwise, and the sides are fitted
+// between them.
+TEST(ExactSweptBench, DISABLED_ALoftAlongGuides) {
+    std::vector<GuidedCase> all = guidedLofts();
+    // In and out four times on the way up.
+    const auto wave = [](double by) {
+        std::vector<Vec2> points{{10, 0}, {10, 0}, {10, 0}};
+        for (int i = 1; i < 8; ++i) points.emplace_back(10 + (i % 2 == 0 ? -by : by), 5.0 * i);
+        points.insert(points.end(), 3, {10, 40});
+        return std::make_shared<hz::draft::DraftSpline>(points, false);
+    };
+    for (std::size_t guides = 1; guides <= 4; guides *= 2) {
+        GuidedCase one = all.front();
+        one.name = "a tube along " + std::to_string(guides) + " splines";
+        one.guides.clear();
+        for (std::size_t i = 0; i < guides; ++i) {
+            const double angle = 2 * kPi * static_cast<double>(i) / static_cast<double>(guides);
+            one.guides.push_back({{wave(1.0 + 0.2 * static_cast<double>(i))}, upright(angle)});
+        }
+        all.push_back(std::move(one));
+    }
+    for (const GuidedCase& each : all) {
+        const double took = milliseconds(
+            [&] {
+                ASSERT_TRUE(
+                    hz::model::exact::loft(each.sections, each.guides, each.between, "loft"));
+            },
+            31);
+        const bool isSpline = each.name.find("splines") != std::string::npos;
+        expectWithin(each.name, took, isSpline ? 60 : 15);
     }
 }
 

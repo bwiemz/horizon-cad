@@ -648,6 +648,51 @@ TEST_F(CadToolsTest, ALoftIsSmoothOrStraight) {
     EXPECT_NEAR(volume(), smooth, 1e-9 * smooth) << "smooth where nothing is said";
 }
 
+// Two circles 10 in radius and 40 apart, along arcs that lead 5 further out halfway: each is of the
+// radius r = (20^2 + 5^2) / (2 * 5), about a place 27.5 beyond the axis, and what is turned by it
+// is the integral of the square of how far out it is.
+TEST_F(CadToolsTest, ALoftGoesAlongItsGuides) {
+    const auto disc = [this](double offset) {
+        return ok("create_sketch",
+                  {{"offset", offset},
+                   {"entities",
+                    json::array(
+                        {{{"type", "circle"}, {"center", {0, 0}}, {"radius", 10}}})}})["sketch_id"];
+    };
+    const double r = 42.5, beyond = 27.5;
+    const double half = std::asin(20.0 / r) * 180.0 / kPi;
+    const auto side = [&](double way) {
+        return json{{"type", "arc"},
+                    {"center", {way > 0.0 ? -beyond : beyond, 20}},
+                    {"radius", r},
+                    {"start_angle", (way > 0.0 ? 0.0 : 180.0) - half},
+                    {"end_angle", (way > 0.0 ? 0.0 : 180.0) + half}};
+    };
+    const json low = disc(0), high = disc(40);
+    const json both =
+        ok("create_sketch", {{"plane", "XZ"}, {"entities", json::array({side(1), side(-1)})}});
+    const json guides = both["sketch_id"];
+    ok("loft", {{"sketch_ids", {low, high}}, {"guide_sketch_ids", {guides}}});
+    const double under = 20 * 37.5 + r * r * std::asin(20.0 / r);
+    const double vase =
+        kPi * (40 * beyond * beyond - 2 * beyond * under + 40 * r * r - 2 * 8000.0 / 3.0);
+    EXPECT_NEAR(volume(), vase, 1e-6 * vase);
+    const json listed = ok("list_features", json::object())["features"][0];
+    EXPECT_EQ(listed["sketches"], (json{low, high, guides}));
+    EXPECT_EQ(listed["guide_sketches"], json::array({guides}));
+    ok("delete_feature", {{"index", 0}});
+
+    fails("loft", {{"sketch_ids", {low, high}}, {"guide_sketch_ids", {high}}});
+    fails("loft", {{"sketch_ids", {low, high}}, {"guide_sketch_ids", guides}});
+    const json aside =
+        ok("create_sketch",
+           {{"plane", "XZ"},
+            {"entities",
+             json::array({{{"type", "line"}, {"from", {12, 0}}, {"to", {12, 40}}}})}})["sketch_id"];
+    fails("loft", {{"sketch_ids", {low, high}}, {"guide_sketch_ids", {aside}}});
+    EXPECT_EQ(document.featureTree().featureCount(), 0u) << "and none of them is added";
+}
+
 TEST_F(CadToolsTest, SweepAlongAPath) {
     const json path =
         ok("create_sketch",

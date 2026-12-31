@@ -68,12 +68,13 @@ PathCurve arc(const Vec2& middle, double radius, double first, double turn, std:
     return curve;
 }
 
-constexpr const char* kNotFinite = "a curve of the path has a place that is not a finite number";
+/// Thrown where a curve has a place that is not a finite number.
+struct NotFinite {};
 
 PathCurve spline(std::vector<Vec3> points, std::vector<double> weights, std::vector<double> knots,
                  int degree, std::string source) {
     for (const Vec3& point : points) {
-        if (!isFinite(flat(point))) throw Refusal{kNotFinite};
+        if (!isFinite(flat(point))) throw NotFinite{};
     }
     PathCurve curve;
     curve.kind = PathCurve::Kind::Spline;
@@ -115,7 +116,8 @@ PathCurve curveOf(const draft::DraftEllipse& drawn, const std::string& source) {
 }
 
 /// The curves of @p entities that are longer than a place, as they are drawn.
-std::vector<PathCurve> drawnBy(const std::vector<std::shared_ptr<draft::DraftEntity>>& entities) {
+std::vector<PathCurve> drawnBy(const std::vector<std::shared_ptr<draft::DraftEntity>>& entities,
+                               const PathWords& words) {
     const Curves shape = asCurves(shapeOf(entities));
     std::vector<PathCurve> curves;
     for (std::size_t i = 0; i < shape.curves.size(); ++i) {
@@ -135,20 +137,20 @@ std::vector<PathCurve> drawnBy(const std::vector<std::shared_ptr<draft::DraftEnt
         } else if (const auto* freeform = dynamic_cast<const draft::DraftSpline*>(&one)) {
             for (PathCurve& curve : curvesOf(*freeform, source)) curves.push_back(std::move(curve));
         } else {
-            throw Refusal{std::string("the path has ") + kindOf(one) +
-                          " in it; a sweep follows lines, arcs, polylines and splines"};
+            throw Refusal{words.path + " has " + kindOf(one) + " in it; " + words.follows +
+                          " lines, arcs, polylines and splines"};
         }
     }
     for (const PathCurve& curve : curves) {
         if (!isFinite(curve.from) || !isFinite(curve.to) || !isFinite(curve.at(0.5))) {
-            throw Refusal{kNotFinite};
+            throw NotFinite{};
         }
     }
     curves.erase(
         std::remove_if(curves.begin(), curves.end(),
                        [](const PathCurve& curve) { return !(curve.length() > kSketchJoin); }),
         curves.end());
-    if (curves.empty()) throw Refusal{"the path has no length"};
+    if (curves.empty()) throw Refusal{words.path + " has no length"};
     return curves;
 }
 
@@ -191,7 +193,7 @@ private:
 };
 
 /// @p curve turned and stretched by what little it takes to run from @p from to @p to.
-PathCurve drawnTo(PathCurve curve, const Vec2& from, const Vec2& to) {
+PathCurve drawnTo(PathCurve curve, const Vec2& from, const Vec2& to, const PathWords& words) {
     const Vec2 was = curve.to - curve.from, is = to - from;
     const bool isSame = curve.from.distanceTo(from) == 0.0 && curve.to.distanceTo(to) == 0.0;
     if (isSame || curve.kind == PathCurve::Kind::Line) {
@@ -203,8 +205,8 @@ PathCurve drawnTo(PathCurve curve, const Vec2& from, const Vec2& to) {
     const bool isRound = was.length() <= kSketchJoin;
     const Vec2 by = isRound ? Vec2(1.0, 0.0) : times(is, {was.x, -was.y}) / was.lengthSquared();
     if ((by - Vec2(1.0, 0.0)).length() * curve.length() > 10.0 * kSketchJoin) {
-        throw Refusal{"the path misses itself by " + number((curve.from - from).length()) + " at " +
-                      describePoint(from) +
+        throw Refusal{words.path + " misses itself by " + number((curve.from - from).length()) +
+                      " at " + describePoint(from) +
                       ", next to a curve whose ends are too near one another to be drawn there"};
     }
     const auto moved = [&](const Vec2& at) { return from + times(at - curve.from, by); };
@@ -297,56 +299,115 @@ PathCurve PathCurve::back() const {
     return other;
 }
 
-Path readPath(const std::vector<std::shared_ptr<draft::DraftEntity>>& entities) {
-    const std::vector<PathCurve> drawn = drawnBy(entities);
-    const std::size_t n = drawn.size();
-    Ends ends(drawn);
-    const auto at = [&](std::size_t end) {
-        return end % 2 == 0 ? drawn[end / 2].from : drawn[end / 2].to;
-    };
-    for (std::size_t end = 0; end < 2 * n; ++end) {
-        if (ends.with(end).size() > 2) {
-            throw Refusal{"the path branches at " + describePoint(at(end)) + ", where " +
-                          std::to_string(ends.with(end).size()) + " ends of its curves meet"};
+namespace {
+
+/// The chains that some curves are in: first those that are open, each from an end of it that is
+/// alone, and then the closed ones.
+class Chains {
+public:
+    Chains(std::vector<PathCurve> drawn, const PathWords& words)
+        : m_drawn(std::move(drawn)), m_words(words), m_isIn(m_drawn.size(), false) {
+        Ends ends(m_drawn);
+        for (std::size_t end = 0; end < 2 * m_drawn.size(); ++end) {
+            if (ends.with(end).size() > 2) {
+                throw Refusal{m_words.path + " branches at " + describePoint(at(end)) + ", where " +
+                              std::to_string(ends.with(end).size()) + " ends of its curves meet"};
+            }
+        }
+        for (std::size_t end = 0; end < 2 * m_drawn.size(); ++end) {
+            if (ends.with(end).size() == 1 && !m_isIn[end / 2]) follow(end, ends);
+        }
+        m_open = m_chains.size();
+        for (std::size_t curve = 0; curve < m_drawn.size(); ++curve) {
+            if (!m_isIn[curve]) follow(2 * curve, ends);
         }
     }
 
-    // From an end that is alone, if there is one, and on to the last.
-    std::vector<bool> isIn(n, false);
-    const auto from = [&](std::size_t start) {
-        std::vector<std::size_t> chain;  // the end that each curve is entered by
-        for (std::size_t end = start; !isIn[end / 2];) {
-            isIn[end / 2] = true;
+    std::size_t count() const { return m_chains.size(); }
+    std::size_t open() const { return m_open; }
+    /// Where the chain @p which starts, and where it ends.
+    Vec2 startOf(std::size_t which) const { return at(m_chains[which].front()); }
+    Vec2 endOf(std::size_t which) const { return at(m_chains[which].back() ^ 1U); }
+
+    Path pathOf(std::size_t which) const {
+        const std::vector<std::size_t>& chain = m_chains[which];
+        const std::size_t n = chain.size();
+        Path path;
+        path.isClosed = which >= m_open;
+        for (const std::size_t end : chain) {
+            path.curves.push_back(end % 2 == 0 ? m_drawn[end / 2] : m_drawn[end / 2].back());
+        }
+        // Two ends that are one place are drawn to the middle between them.
+        std::vector<Vec2> places;
+        for (std::size_t i = 0; i < n; ++i) {
+            const Vec2& starts = path.curves[i].from;
+            if (i == 0 && !path.isClosed) {
+                places.push_back(starts);
+                continue;
+            }
+            const Vec2& ended = path.curves[(i + n - 1) % n].to;
+            places.push_back(starts.distanceTo(ended) == 0.0 ? starts : (starts + ended) * 0.5);
+        }
+        places.push_back(path.isClosed ? places.front() : path.curves.back().to);
+        for (std::size_t i = 0; i < n; ++i) {
+            path.curves[i] = drawnTo(std::move(path.curves[i]), places[i], places[i + 1], m_words);
+        }
+        return path;
+    }
+
+private:
+    Vec2 at(std::size_t end) const {
+        return end % 2 == 0 ? m_drawn[end / 2].from : m_drawn[end / 2].to;
+    }
+
+    /// The chain from the end @p start on, as the end that each curve is entered by.
+    void follow(std::size_t start, Ends& ends) {
+        std::vector<std::size_t>& chain = m_chains.emplace_back();
+        for (std::size_t end = start; !m_isIn[end / 2];) {
+            m_isIn[end / 2] = true;
             chain.push_back(end);
             const std::vector<std::size_t>& next = ends.with(end ^ 1U);
             if (next.size() == 2) end = next[0] == (end ^ 1U) ? next[1] : next[0];
         }
-        return chain;
-    };
-    std::vector<std::vector<std::size_t>> chains;
-    for (std::size_t end = 0; end < 2 * n; ++end) {
-        if (ends.with(end).size() == 1 && !isIn[end / 2]) chains.push_back(from(end));
     }
-    const std::size_t open = chains.size();
-    for (std::size_t curve = 0; curve < n; ++curve) {
-        if (!isIn[curve]) chains.push_back(from(2 * curve));
+
+    std::vector<PathCurve> m_drawn;
+    const PathWords& m_words;
+    std::vector<bool> m_isIn;
+    std::vector<std::vector<std::size_t>> m_chains;
+    std::size_t m_open = 0;
+};
+
+Chains chainsOf(const std::vector<std::shared_ptr<draft::DraftEntity>>& entities,
+                const PathWords& words) {
+    try {
+        return {drawnBy(entities, words), words};
+    } catch (const NotFinite&) {
+        throw Refusal{"a curve of " + words.path + " has a place that is not a finite number"};
     }
-    if (chains.size() > 1 && open < 2) {
+}
+
+}  // namespace
+
+Path readPath(const std::vector<std::shared_ptr<draft::DraftEntity>>& entities) {
+    static const PathWords kWords{"the path", "a sweep follows"};
+    const Chains chains = chainsOf(entities, kWords);
+    if (chains.count() > 1 && chains.open() < 2) {
         throw Refusal{"the path has a second outline beside it, at " +
-                      describePoint(at(chains[1].front()))};
+                      describePoint(chains.startOf(1))};
     }
-    if (chains.size() > 1) {
+    if (chains.count() > 1) {
         double least = std::numeric_limits<double>::infinity();
         Vec2 a, b;
-        for (std::size_t i = 0; i < open; ++i) {
-            for (std::size_t j = i + 1; j < open; ++j) {
-                for (const std::size_t one : {chains[i].front(), chains[i].back() ^ 1U}) {
-                    for (const std::size_t other : {chains[j].front(), chains[j].back() ^ 1U}) {
-                        const double gap = at(one).distanceTo(at(other));
+        for (std::size_t i = 0; i < chains.open(); ++i) {
+            for (std::size_t j = i + 1; j < chains.open(); ++j) {
+                for (const Vec2& one : {chains.startOf(i), chains.endOf(i)}) {
+                    for (const Vec2& other : {chains.startOf(j), chains.endOf(j)}) {
+                        const double gap = one.distanceTo(other);
                         if (gap >= least) continue;
                         least = gap;
-                        a = at(one);
-                        b = at(other);
+                        a = one;
+                        b = other;
                     }
                 }
             }
@@ -355,28 +416,15 @@ Path readPath(const std::vector<std::shared_ptr<draft::DraftEntity>>& entities) 
         throw Refusal{"the path is not in one piece: there is a gap of " + number(least) +
                       (start == end ? " at " + start : " from " + start + " to " + end)};
     }
+    return chains.pathOf(0);
+}
 
-    Path path;
-    path.isClosed = open == 0;
-    for (const std::size_t end : chains.front()) {
-        path.curves.push_back(end % 2 == 0 ? drawn[end / 2] : drawn[end / 2].back());
-    }
-    // Two ends that are one place are drawn to the middle between them.
-    std::vector<Vec2> places;
-    for (std::size_t i = 0; i < n; ++i) {
-        const Vec2& starts = path.curves[i].from;
-        if (i == 0 && !path.isClosed) {
-            places.push_back(starts);
-            continue;
-        }
-        const Vec2& ended = path.curves[(i + n - 1) % n].to;
-        places.push_back(starts.distanceTo(ended) == 0.0 ? starts : (starts + ended) * 0.5);
-    }
-    places.push_back(path.isClosed ? places.front() : path.curves.back().to);
-    for (std::size_t i = 0; i < n; ++i) {
-        path.curves[i] = drawnTo(std::move(path.curves[i]), places[i], places[i + 1]);
-    }
-    return path;
+std::vector<Path> readPaths(const std::vector<std::shared_ptr<draft::DraftEntity>>& entities,
+                            const PathWords& words) {
+    const Chains chains = chainsOf(entities, words);
+    std::vector<Path> paths;
+    for (std::size_t i = 0; i < chains.count(); ++i) paths.push_back(chains.pathOf(i));
+    return paths;
 }
 
 }  // namespace hz::model::exact

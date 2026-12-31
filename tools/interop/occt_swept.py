@@ -14,7 +14,8 @@ as occt_blends.py does:
 - "ours": Horizon CAD's volume with the formula's;
 - "area": its area with that of what OpenCASCADE makes;
 - "on": that all that is drawn of its sections, but the inner ones of a
-  sweep, is on the solid in Horizon CAD's file;
+  sweep, and of the guides of the catalogue's lofts that have any, is on the
+  solid in Horizon CAD's file;
 - "result": that file read by OpenCASCADE, with the volume, area and solids
   Horizon CAD found;
 - "valid": that OpenCASCADE finds that file's solids valid.
@@ -24,11 +25,13 @@ section to section, each with the same curves round it, and a sweep whose
 profile is square to its path, each outline of it by itself. Its smooth loft is
 another surface through the same sections; it divides a section with fewer
 corners elsewhere, and runs through an arc otherwise than through the line it
-goes to; and it carries a profile at a slant along at that slant.
+goes to; it carries a profile at a slant along at that slant; and it has no
+loft along guides.
 
 Each is made in a process of its own, as occt_shells.py does and says why.
 
-After the catalogue come random ones, whose volumes are by formula too. What
+After the catalogue come random ones, whose volumes are by formula too, but for
+lofts along guides, which are read as Horizon CAD finds them. What
 OpenCASCADE makes of those is counted, and fails only where fewer than a third
 of them are the same in both.
 
@@ -87,6 +90,8 @@ PLACES = 7
 
 def asked_for(swept: dict[str, Any]) -> bool:
     """Whether what OpenCASCADE makes of @swept's drawing is to be the same."""
+    if swept["kind"] == "guided":
+        return False
     if swept["kind"] == "sweep":
         return not swept["slanted"]
     # The kinds of the curves round each section: "arc", "circle" or "line" comes first of their keys.
@@ -202,7 +207,8 @@ def their(swept: dict[str, Any]) -> Reading:
 
 
 def off_the_solid(swept: dict[str, Any], shape: Any) -> float:
-    """How far what is drawn of @swept's sections is from the outside of @shape, where most."""
+    """How far what is drawn of @swept's sections and guides is from the outside of @shape, where
+    most."""
     from OCP.BRep import BRep_Builder
     from OCP.BRepAdaptor import BRepAdaptor_Curve
     from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex
@@ -217,9 +223,9 @@ def off_the_solid(swept: dict[str, Any], shape: Any) -> float:
     for face in explore(shape, TopAbs_FACE):
         builder.Add(faces, face)
     most = 0.0
-    for section in swept["sections"]:
-        for outline in range(len(section["outlines"])):
-            for edge in edges_of(section, outline):
+    for each in [*swept["sections"], *swept.get("guides", [])]:
+        for outline in range(len(each["outlines"])):
+            for edge in edges_of(each, outline):
                 curve = BRepAdaptor_Curve(edge)
                 first, last = curve.FirstParameter(), curve.LastParameter()
                 for i in range(PLACES):
@@ -271,7 +277,7 @@ def differences(swept: dict[str, Any], found: dict[str, Any]) -> list[tuple[str,
     if abs(ours["volume"] - volume) > least:
         off.append(("ours", f"volume {ours['volume']:.12g}, not {volume:.12g}"))
     if found.get("off", 0.0) > NEAR * volume ** (1 / 3):
-        off.append(("on", f"its sections are {found['off']:.3g} off it"))
+        off.append(("on", f"what is drawn is {found['off']:.3g} off it"))
     return [*off, *reads_otherwise({**swept, "before": volume}, found)]
 
 

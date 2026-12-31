@@ -2817,7 +2817,7 @@ Details are in the log:
 <context>
     <name>hz::ui::EdgeRadiiTable</name>
     <message>
-        <location filename="../src/ui/src/EdgeRadiiTable.cpp" line="+52"/>
+        <location filename="../src/ui/src/EdgeRadiiTable.cpp" line="+55"/>
         <source>Between two places the radius changes evenly. A place on the way is the part of the edge&apos;s length before it: 0 is its start, 1 its end.</source>
         <translation type="unfinished">2 つの位置の間で半径は一定の割合で変化します。途中の位置は、エッジの長さのうちその手前にある割合です: 0 が始点、1 が終点です。</translation>
     </message>
@@ -2838,7 +2838,7 @@ Details are in the log:
     </message>
     <message>
         <location line="+0"/>
-        <location line="+152"/>
+        <location line="+154"/>
         <source>Radius</source>
         <translation type="unfinished">半径</translation>
     </message>
@@ -5605,13 +5605,13 @@ begin building your part.</source>
         <location line="+281"/>
         <location line="+298"/>
         <location line="+938"/>
-        <location line="+599"/>
+        <location line="+606"/>
         <location line="+13"/>
         <source>Ready</source>
         <translation type="unfinished">準備完了</translation>
     </message>
     <message>
-        <location line="-3377"/>
+        <location line="-3384"/>
         <source>Cancel</source>
         <translation type="unfinished">キャンセル</translation>
     </message>
@@ -6678,7 +6678,7 @@ Mass: %1 g</source>
         <translation type="unfinished">%1 はもうありません: 変更されませんでした</translation>
     </message>
     <message>
-        <location line="+40"/>
+        <location line="+47"/>
         <source>%1 cannot use the value given for: %2</source>
         <translation type="unfinished">%1 は次の項目に指定された値を使用できません: %2</translation>
     </message>
@@ -6703,7 +6703,7 @@ Mass: %1 g</source>
         <translation type="unfinished">再構築をキャンセルしました: モデルは直前の変更前の状態です。</translation>
     </message>
     <message>
-        <location line="-3393"/>
+        <location line="-3400"/>
         <source>0 selected</source>
         <translation>0 個選択</translation>
     </message>
@@ -6761,7 +6761,7 @@ Mass: %1 g</source>
 <context>
     <name>hz::ui::PartCommands</name>
     <message>
-        <location filename="../src/ui/src/PartCommands.cpp" line="+50"/>
+        <location filename="../src/ui/src/PartCommands.cpp" line="+51"/>
         <source>%1 works on a part; open or create one</source>
         <translation type="unfinished">%1 は部品に対して使用します。部品を開くか作成してください</translation>
     </message>
@@ -6772,20 +6772,20 @@ Mass: %1 g</source>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+251"/>
+        <location line="+276"/>
         <location line="+13"/>
         <source>y:</source>
         <translation type="unfinished">y:</translation>
     </message>
     <message>
-        <location line="-263"/>
-        <location line="+251"/>
+        <location line="-288"/>
+        <location line="+276"/>
         <location line="+13"/>
         <source>z:</source>
         <translation type="unfinished">z:</translation>
     </message>
     <message>
-        <location line="-262"/>
+        <location line="-287"/>
         <source>Standing along:</source>
         <translation type="unfinished">軸方向:</translation>
     </message>
@@ -6817,12 +6817,12 @@ Mass: %1 g</source>
     <message>
         <location line="+0"/>
         <location line="+7"/>
-        <location line="+458"/>
+        <location line="+483"/>
         <source>Radius:</source>
         <translation type="unfinished">半径:</translation>
     </message>
     <message>
-        <location line="-465"/>
+        <location line="-490"/>
         <location line="+17"/>
         <source>Height:</source>
         <translation type="unfinished">高さ:</translation>
@@ -6868,28 +6868,38 @@ Mass: %1 g</source>
         <translation type="unfinished">プロファイル %1</translation>
     </message>
     <message>
-        <location line="+16"/>
+        <location line="+19"/>
         <source>on the plane through %1</source>
         <translation type="unfinished">%1 を通る平面上</translation>
     </message>
     <message>
-        <location line="+3"/>
+        <location line="+6"/>
         <source>A loft joins two or more sketches: make them first</source>
         <translation type="unfinished">ロフトは 2 つ以上のスケッチをつなぎます。先にスケッチを作成してください</translation>
     </message>
     <message>
         <location line="+3"/>
-        <location line="+23"/>
+        <location line="+42"/>
         <source>Loft</source>
         <translation type="unfinished">ロフト</translation>
     </message>
     <message>
-        <location line="-22"/>
+        <location line="-41"/>
         <source>Sections, in order:</source>
         <translation type="unfinished">断面 (順番どおり):</translation>
     </message>
     <message>
-        <location line="+4"/>
+        <location line="+3"/>
+        <source>Along guide curves:</source>
+        <translation type="unfinished">ガイド カーブに沿って:</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Sketches of curves for the sides to follow: each touches the outline of every section, from the first to the last</source>
+        <translation type="unfinished">側面が沿う曲線のスケッチ: それぞれが最初から最後まで、すべての断面の輪郭に接します</translation>
+    </message>
+    <message>
+        <location line="+6"/>
         <source>Between sections:</source>
         <translation type="unfinished">断面間:</translation>
     </message>
@@ -6909,7 +6919,12 @@ Mass: %1 g</source>
         <translation type="unfinished">ロフトは追加されませんでした: 断面を 2 つ以上選択してください</translation>
     </message>
     <message>
-        <location line="+23"/>
+        <location line="+11"/>
+        <source>Loft not added: %1 is chosen as a section and as a guide</source>
+        <translation type="unfinished">ロフトは追加されませんでした: %1 が断面とガイドの両方に選択されています</translation>
+    </message>
+    <message>
+        <location line="+24"/>
         <source>A sweep takes a profile sketch along a path sketch: make them first</source>
         <translation type="unfinished">スイープはプロファイル スケッチをパス スケッチに沿って移動します。先にスケッチを作成してください</translation>
     </message>

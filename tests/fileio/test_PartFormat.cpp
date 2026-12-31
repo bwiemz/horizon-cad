@@ -484,6 +484,66 @@ TEST(PartFormatTest, LoftFeatureRoundTrip) {
     std::remove(path.c_str());
 }
 
+// A loft keeps its guides, each a sketch of its own beside its sections'. One that has none says
+// nothing of them, and one whose guide is not there is left out and reported: it would be of
+// another shape without it.
+TEST(PartFormatTest, ALoftKeepsItsGuides) {
+    Document original;
+    original.setType(DocumentType::Part);
+    auto low = squareOnPlane(6.0, 0.0);
+    auto high = squareOnPlane(6.0, 10.0);
+    // Along the middles of two of its sides, out by 1 and back.
+    const auto side = [](double way) {
+        auto sketch = std::make_shared<Sketch>(
+            hz::draft::SketchPlane(Vec3(0, 0, 0), Vec3(0, -1, 0), Vec3(1, 0, 0)));
+        const double half = std::asin(5.0 / 13.0);
+        const double at = way > 0.0 ? 0.0 : std::acos(-1.0);
+        sketch->addEntity(std::make_shared<hz::draft::DraftArc>(Vec2(-way * 9.0, 5.0), 13.0,
+                                                                at - half, at + half));
+        return sketch;
+    };
+    auto right = side(1.0), left = side(-1.0);
+    for (const auto& sketch : {low, high, right, left}) original.addSketch(sketch);
+    original.featureTree().addFeature(
+        std::make_unique<LoftFeature>(std::vector<std::shared_ptr<Sketch>>{low, high},
+                                      std::vector<std::shared_ptr<Sketch>>{right, left}));
+    original.featureTree().addFeature(
+        std::make_unique<LoftFeature>(std::vector<std::shared_ptr<Sketch>>{low, high}));
+    original.featureTree().feature(1)->setOperation(hz::doc::BodyOperation::NewBody);
+    ASSERT_TRUE(original.rebuildModel()) << original.lastBuildMessage();
+
+    const std::string text = NativeFormat::documentToJson(original, false);
+    Document loaded;
+    hz::io::ImportReport report;
+    ASSERT_TRUE(NativeFormat::documentFromJson(text, loaded, nullptr, &report));
+    EXPECT_TRUE(report.skipped.empty());
+    ASSERT_EQ(loaded.featureTree().featureCount(), 2u);
+    const auto* loft = dynamic_cast<const LoftFeature*>(loaded.featureTree().feature(0));
+    ASSERT_NE(loft, nullptr);
+    ASSERT_EQ(loft->sections().size(), 2u);
+    ASSERT_EQ(loft->guides().size(), 2u);
+    EXPECT_EQ(loft->guides()[0]->id(), right->id());
+    EXPECT_EQ(loft->guides()[1]->id(), left->id());
+    EXPECT_EQ(loft->sketches().size(), 4u);
+    const auto* plain = dynamic_cast<const LoftFeature*>(loaded.featureTree().feature(1));
+    ASSERT_NE(plain, nullptr);
+    EXPECT_TRUE(plain->guides().empty());
+    ASSERT_TRUE(loaded.rebuildModel()) << loaded.lastBuildMessage();
+    EXPECT_EQ(NativeFormat::documentToJson(loaded, false), text);
+
+    nlohmann::json root = nlohmann::json::parse(text);
+    nlohmann::json& saved = root["featureTree"];
+    ASSERT_TRUE(saved[0].contains("guideSketchIds"));
+    EXPECT_FALSE(saved[1].contains("guideSketchIds"));
+    saved[0]["guideSketchIds"][1] = 999999;
+    Document without;
+    ASSERT_TRUE(NativeFormat::documentFromJson(root.dump(), without, nullptr, &report));
+    EXPECT_EQ(without.featureTree().featureCount(), 1u);
+    ASSERT_EQ(report.skipped.size(), 1u);
+    EXPECT_NE(report.skipped[0].find("a sketch that guides it is missing"), std::string::npos)
+        << report.skipped[0];
+}
+
 // ---------------------------------------------------------------------------
 // SweepFeatureRoundTrip
 // ---------------------------------------------------------------------------

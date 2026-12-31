@@ -58,6 +58,7 @@ add_executable(hz_modeling_tests
     test_ExactDrawing.cpp
     test_ExactFillet.cpp
     test_ExactLoft.cpp
+    test_ExactLoftGuides.cpp
     test_ExactRefusals.cpp
     test_SweepPath.cpp
     test_ExactSweep.cpp

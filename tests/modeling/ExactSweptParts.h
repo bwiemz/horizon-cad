@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "ExactGuideCases.h"
 #include "ExactSweepCases.h"
 #include "ExactSweptCases.h"
 #include "horizon/modeling/ExactLoft.h"
@@ -51,6 +52,12 @@ inline std::vector<SweptPart> allParts(double size) {
                                return model::exact::loft(one.sections, one.between, "b", &why);
                            }});
         }
+    }
+    for (const GuidedCase& one : guidedLofts(size)) {
+        all.push_back({one.name, [one](std::string& why) {
+                           return model::exact::loft(one.sections, one.guides, one.between, "b",
+                                                     &why);
+                       }});
     }
     return all;
 }
