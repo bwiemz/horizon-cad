@@ -177,6 +177,7 @@ std::vector<double> Guide::placesOn(const Vec3& on, const Vec3& normal, double n
         }
     }
     std::vector<double> offs;
+    offs.reserve(places.size());
     for (const double place : places) offs.push_back(off(place));
     const std::size_t last = places.size() - 1;
     std::vector<double> found;
