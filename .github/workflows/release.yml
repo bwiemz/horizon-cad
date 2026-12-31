@@ -68,8 +68,7 @@ jobs:
 
       - name: Install Linux dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          .github/scripts/apt-install.sh \
             libgl1-mesa-dev \
             libglu1-mesa-dev \
             libegl1-mesa-dev \
@@ -134,7 +133,7 @@ jobs:
       # passed every headless test and could not open a window. As in CI.
       - name: Start the application
         run: |
-          sudo apt-get install -y --no-install-recommends xvfb libgl1-mesa-dri
+          .github/scripts/apt-install.sh --no-update xvfb libgl1-mesa-dri
           Xvfb :99 -screen 0 1280x1024x24 &
           xvfb=$!
           sleep 2
