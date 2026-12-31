@@ -14,7 +14,8 @@ Sweep build solids from sketches.
 
 While a sketch is being edited, the [2D drafting](drafting.md) tools draw
 into it. **Model ▸ Finish Sketch** closes it, puts the view back, and makes
-it the profile that the next Extrude or Revolve uses.
+it the profile that the next Extrude or Revolve uses. A sketch of open curves
+can be the path of a Sweep, or guide the sides of a Loft.
 
 To change a sketch later, double-click it in the Feature Tree's Sketches
 list, or use **Model ▸ Edit Sketch...**. A single click in that list chooses

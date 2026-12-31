@@ -1606,12 +1606,61 @@ a user can see. Each is several PRs.
    in a part of 500 faces takes 29 ms (30; 200 here).
 
    *What is left,* and no stage is to come for it:
-   - guide curves, a twist or a change of size along a path, a loft to a point,
-     and sections with holes. Each is a feature of its own. A fillet whose
-     radius changes was on this list, and has had its dialog since 2026-12-30;
+   - a twist or a change of size along a path, a loft to a point, and sections
+     with holes. Each is a feature of its own. Two were on this list and are
+     there now: a fillet whose radius changes, since 2026-12-30, and a loft along
+     guide curves, since 2026-12-31 (below);
    - refusals that a user would not expect: fillets of unequal radii at a
      corner, hollows that fall into two, drafts that leave a face no place.
      Each names the face or the edge, and is where the kernel grows next.
+
+### Lofts along guide curves (added 2026-12-31)
+
+`model::exact::loft` takes guides (`modeling/ExactLoft.h`): chains of lines,
+arcs, polylines and splines on sketch planes, each of which the sides hold from
+the first section to the last. `modeling/src/exactswept/` has the parts of it.
+
+- **Reading** (`Path`, `Guides`). A guide is read as a sweep's path is, and has
+  to touch every section's outline within the tolerance, smoothly, in order. It
+  may be drawn either way and go on past the ends. It may turn a corner exactly
+  at a section, where the loft is straight between more than two.
+- **Matching** (`Sections`). The places where one guide touches the sections go
+  together, before anything else is matched. The sides are divided there where
+  that is needed, and only there.
+- **Going along** (`Pace`). Between two sections there is a plane for every
+  distance along the guides, all in all, and not for every height: a guide that
+  sets out along its section, as an arc at the foot of a dome does, is gone along
+  evenly. Newton's method finds the plane and where each guide goes through it.
+- **Moving** (`Steered`). On that plane the outline is as it would be without
+  guides, and moved by the affine map that takes it nearest to all of them: one
+  guide shifts it, two turn and size it, three or more stretch it. What they are
+  still off by is shared out along the outline, from each guide to the next.
+  Guides so near to one another that they would swing what is far from them count
+  for less in the map; nothing moves by more than about twice what its guides do.
+- **Fitting** (`Through`, `Steered`). The sections' own curves stay as they are
+  along the outline, so every section is exact. From section to section the
+  control points are fitted by fifth-degree pieces, finer until each is within a
+  share of the tolerance. The ends' tangents are put in as they are, or a shell
+  and a view would find a crease at a rim. Knots of two guides that are nearly at
+  one place are taken for one.
+- Guides that run where the loft goes anyway change nothing: a cone stays a cone.
+
+The offsets of shells learnt from it. A side can bend otherwise at once, with no
+crease, and then its offset has a kink in how fast it goes along, which the fit
+took for smooth and never came near to. It now looks at each such place.
+
+*Checked:* 15 kinds against closed forms, at a thousandth, one and a hundred
+thousand times the size, with every fillet, bevel, shell, draft, view, section
+and sheet that the catalogue of lofts and sweeps goes through; 2,400 random ones,
+of which 22 are refused, each with a reason; cuts, blends and shells one after
+another on 64 random ones against point oracles; and 75 read by OpenCASCADE, with
+the same volume, area and topology, and the drawn curves on them. One takes 0.2
+to 3 ms, and along four winding splines 12 ms (budgets 15 and 60).
+
+*Refused:* a guide that misses a section, has a corner between them, closes, or
+turns back; guides that meet, or go round in another order; and guides that turn
+the outline to nothing between two sections. The hollow of one along wild splines
+is refused where it would kink.
 
 ### The exact kernel, against its goals
 

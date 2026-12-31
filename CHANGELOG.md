@@ -19,6 +19,16 @@ work, not "post-1.0".
 
 ## Unreleased — Toward a beta
 
+- **Lofts along guide curves.** Draw the outline of a bottle or the edge of a hull
+  as a sketch, check it under **Along guide curves** in the Loft form, and the
+  sides go along it from the first section to the last. One guide moves the
+  outline, two also turn it and change its size, and three or more stretch it. A
+  sketch may hold several. The loft follows when a guide is redrawn, and says
+  which guide is wrong, and where, if one misses a section or turns back. The
+  assistant makes such lofts too.
+- **More curved parts can be hollowed.** A side whose bend changes all at once, as
+  one through curves drawn on end to end does, was often refused by Shell with
+  "it could not be followed closely enough".
 - **Fillets whose radius changes along an edge.** Tick **The radius changes
   along the edges** in the Fillet form. Each chosen edge then has a radius where
   it starts and one where it ends, and the form says where on the part each is.
