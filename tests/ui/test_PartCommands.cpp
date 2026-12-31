@@ -6,6 +6,7 @@
 
 #include <QAction>
 #include <QFile>
+#include <QListWidget>
 #include <QStatusBar>
 #include <QTemporaryDir>
 #include <QTreeWidget>
@@ -19,6 +20,8 @@
 #include "horizon/document/Document.h"
 #include "horizon/document/FeatureTree.h"
 #include "horizon/document/Sketch.h"
+#include "horizon/drafting/DraftArc.h"
+#include "horizon/drafting/DraftCircle.h"
 #include "horizon/drafting/DraftRectangle.h"
 #include "horizon/drafting/SketchPlane.h"
 #include "horizon/fileio/DxfFormat.h"
@@ -184,6 +187,64 @@ TEST(PartCommandsTest, ALoftThroughThreeSketchesIsSmoothOrStraight) {
     EXPECT_EQ(doc.solid()->faceCount(), 10u);
     trigger(w, "action_undo");
     EXPECT_NEAR(partVolume(doc), smooth, 1e-9 * smooth);
+}
+
+// A loft is asked for the curves it goes along where a sketch is no closed outline.
+TEST(PartCommandsTest, ALoftGoesAlongGuideCurves) {
+    PartWindow w;
+    auto& doc = *w.activeDocument();
+    for (const double up : {0.0, 40.0}) {
+        auto disc = std::make_shared<hz::doc::Sketch>(
+            hz::draft::SketchPlane(Vec3(0, 0, up), Vec3(0, 0, 1), Vec3(1, 0, 0)));
+        disc->addEntity(std::make_shared<hz::draft::DraftCircle>(Vec2(0, 0), 10.0));
+        disc->setName("Section");
+        doc.addSketch(std::move(disc));
+    }
+    const double tube = std::acos(-1.0) * 4000.0;
+    const auto loft = [&](FormAnswers answers) {
+        run(w, "action_loft", QStringLiteral("Loft"),
+            answers.check(QStringLiteral("sections"), {QStringLiteral("Section")}));
+    };
+    loft(FormAnswers().then([](QDialog& form) {
+        EXPECT_EQ(form.findChild<QListWidget*>(QStringLiteral("guides")), nullptr);
+    }));
+    ASSERT_EQ(doc.featureTree().featureCount(), 1u);
+    EXPECT_NEAR(partVolume(doc), tube, 1e-6);
+    trigger(w, "action_undo");
+
+    // Two on one sketch, each out by 5 halfway.
+    auto sides = std::make_shared<hz::doc::Sketch>(
+        hz::draft::SketchPlane(Vec3(0, 0, 0), Vec3(0, -1, 0), Vec3(1, 0, 0)));
+    const double half = std::asin(20.0 / 42.5);
+    for (const double at : {0.0, std::acos(-1.0)}) {
+        sides->addEntity(std::make_shared<hz::draft::DraftArc>(Vec2(at == 0.0 ? -27.5 : 27.5, 20.0),
+                                                               42.5, at - half, at + half));
+    }
+    sides->setName("Sides");
+    doc.addSketch(sides);
+    loft(FormAnswers()
+             .check(QStringLiteral("guides"), {QStringLiteral("Sides")})
+             .then([](QDialog& form) {
+                 const auto* guides = form.findChild<QListWidget*>(QStringLiteral("guides"));
+                 ASSERT_NE(guides, nullptr);
+                 EXPECT_EQ(guides->count(), 1) << "of what is no closed outline alone";
+             }));
+    ASSERT_EQ(doc.featureTree().featureCount(), 1u)
+        << w.statusBar()->currentMessage().toStdString();
+    const auto* made = dynamic_cast<const hz::doc::LoftFeature*>(doc.featureTree().feature(0));
+    ASSERT_NE(made, nullptr);
+    EXPECT_EQ(made->guides(), std::vector<std::shared_ptr<hz::doc::Sketch>>{sides});
+    EXPECT_GT(partVolume(doc), 1.5 * tube);
+    trigger(w, "action_undo");
+
+    // No sketch is both.
+    run(w, "action_loft", QStringLiteral("Loft"),
+        FormAnswers()
+            .check(QStringLiteral("sections"), {QStringLiteral("Section"), QStringLiteral("Sides")})
+            .check(QStringLiteral("guides"), {QStringLiteral("Sides")}));
+    EXPECT_EQ(doc.featureTree().featureCount(), 0u);
+    EXPECT_TRUE(w.statusBar()->currentMessage().contains(QStringLiteral("Sides")))
+        << w.statusBar()->currentMessage().toStdString();
 }
 
 // A square on XZ swept along a line on XY: a bar.

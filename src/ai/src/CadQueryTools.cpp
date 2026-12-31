@@ -158,6 +158,14 @@ json describeFeature(const doc::Document& document, const doc::Feature& feature,
         if (sketch) sketches.push_back(sketch->id());
     }
     if (!sketches.empty()) out["sketches"] = std::move(sketches);
+    if (const auto* loft = dynamic_cast<const doc::LoftFeature*>(&feature);
+        loft != nullptr && !loft->guides().empty()) {
+        json guides = json::array();  // which of those they are
+        for (const auto& guide : loft->guides()) {
+            if (guide) guides.push_back(guide->id());
+        }
+        out["guide_sketches"] = std::move(guides);
+    }
     if (document.failedFeatureIndex() == static_cast<int>(index)) {
         out["failed"] = document.lastBuildMessage();
     }

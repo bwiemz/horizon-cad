@@ -23,6 +23,7 @@
 #include "horizon/modeling/ExactLoft.h"
 #include "horizon/modeling/ExactRevolve.h"
 #include "horizon/modeling/FacePlane.h"
+#include "horizon/modeling/ProfileValidator.h"
 #include "horizon/modeling/ReferenceGeometry.h"
 #include "horizon/render/Camera.h"
 #include "horizon/topology/Solid.h"
@@ -199,12 +200,18 @@ void PartCommands::onLoft() {
     if (part().editedSketch()) m_host.finishSketch();
     std::vector<std::shared_ptr<doc::Sketch>> drawn;
     std::vector<std::pair<QString, QString>> items;
+    // Those that are no closed outline may guide it: asked for where there are any.
+    std::vector<std::shared_ptr<doc::Sketch>> open;
+    std::vector<std::pair<QString, QString>> openItems;
     for (const auto& sketch : part().sketches()) {
         if (sketch->entities().empty()) continue;
         drawn.push_back(sketch);
         items.emplace_back(
             QString::fromStdString(sketch->name()),
             tr("on the plane through %1").arg(formatPoint(sketch->plane().origin())));
+        if (model::ProfileValidator::regions(sketch->entities()).ok()) continue;
+        open.push_back(sketch);
+        openItems.push_back(items.back());
     }
     if (drawn.size() < 2) {
         m_host.showStatus(tr("A loft joins two or more sketches: make them first"));
@@ -212,6 +219,13 @@ void PartCommands::onLoft() {
     }
     FeatureForm form(m_host.dialogParent(), tr("Loft"), part().lengthUnit());
     auto* list = form.checklist(QStringLiteral("sections"), tr("Sections, in order:"), items);
+    QListWidget* guiding = nullptr;
+    if (!open.empty()) {
+        guiding = form.checklist(QStringLiteral("guides"), tr("Along guide curves:"), openItems);
+        guiding->setToolTip(
+            tr("Sketches of curves for the sides to follow: each touches the outline of every "
+               "section, from the first to the last"));
+    }
     // Through two sections there is one way to go.
     QComboBox* between = nullptr;
     if (drawn.size() > 2) {
@@ -228,7 +242,19 @@ void PartCommands::onLoft() {
         m_host.showStatus(tr("Loft not added: choose two sections or more"));
         return;
     }
-    auto feature = std::make_unique<doc::LoftFeature>(std::move(sections));
+    std::vector<std::shared_ptr<doc::Sketch>> guides;
+    if (guiding != nullptr) {
+        for (const int row : FeatureForm::checkedRows(guiding)) {
+            guides.push_back(open[static_cast<size_t>(row)]);
+        }
+    }
+    for (const auto& guide : guides) {
+        if (std::find(sections.begin(), sections.end(), guide) == sections.end()) continue;
+        m_host.showStatus(tr("Loft not added: %1 is chosen as a section and as a guide")
+                              .arg(QString::fromStdString(guide->name())));
+        return;
+    }
+    auto feature = std::make_unique<doc::LoftFeature>(std::move(sections), std::move(guides));
     if (between != nullptr && between->currentIndex() == 1) {
         feature->setBetween(model::exact::Between::Straight);
     }

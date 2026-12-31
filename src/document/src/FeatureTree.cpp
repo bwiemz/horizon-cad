@@ -502,8 +502,17 @@ std::unique_ptr<topo::Solid> RevolveFeature::body(const BuildContext& /*context*
 
 math::IdCounter<int> LoftFeature::s_nextID{1};
 
-LoftFeature::LoftFeature(std::vector<std::shared_ptr<Sketch>> sections)
-    : m_sections(std::move(sections)), m_featureID("loft_" + std::to_string(s_nextID.next())) {}
+LoftFeature::LoftFeature(std::vector<std::shared_ptr<Sketch>> sections,
+                         std::vector<std::shared_ptr<Sketch>> guides)
+    : m_sections(std::move(sections)),
+      m_guides(std::move(guides)),
+      m_featureID("loft_" + std::to_string(s_nextID.next())) {}
+
+std::vector<std::shared_ptr<Sketch>> LoftFeature::sketches() const {
+    std::vector<std::shared_ptr<Sketch>> all = m_sections;
+    all.insert(all.end(), m_guides.begin(), m_guides.end());
+    return all;
+}
 
 std::string LoftFeature::name() const {
     return "Loft";
@@ -527,7 +536,13 @@ std::unique_ptr<topo::Solid> LoftFeature::body(const BuildContext& /*context*/,
         if (!sk) return failWith(reason, "a section's sketch is missing");
         sections.push_back({sk->entities(), sk->plane()});
     }
-    return model::exact::loft(sections, m_between, m_featureID, reason);
+    std::vector<model::LoftGuide> guides;
+    guides.reserve(m_guides.size());
+    for (const auto& sk : m_guides) {
+        if (!sk) return failWith(reason, "a guide's sketch is missing");
+        guides.push_back({sk->entities(), sk->plane()});
+    }
+    return model::exact::loft(sections, guides, m_between, m_featureID, reason);
 }
 
 std::vector<std::string> LoftFeature::formerSides(const std::string& side,

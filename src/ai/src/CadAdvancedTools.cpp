@@ -48,18 +48,34 @@ json operationSchema() {
 
 // --- loft / sweep -------------------------------------------------------------
 
+/// The sketches of the ids that @p in has as @p key, which says @p what they are.
+std::vector<std::shared_ptr<doc::Sketch>> sketchesOf(const CadContext& context, const json& in,
+                                                     const char* key, const char* what) {
+    if (!has(in, key) || !in[key].is_array()) {
+        throw ArgError("\"" + std::string(key) + "\" must be a list of sketch ids, " + what);
+    }
+    std::vector<std::shared_ptr<doc::Sketch>> sketches;
+    for (const json& id : in[key]) {
+        sketches.push_back(sketchOf(context.document, json{{"id", id}}, "id"));
+    }
+    return sketches;
+}
+
 ToolResult loft(const CadContext& context, const json& in) {
-    if (!has(in, "sketch_ids") || !in["sketch_ids"].is_array()) {
-        throw ArgError("\"sketch_ids\" must be a list of sketch ids, first to last");
-    }
-    std::vector<std::shared_ptr<doc::Sketch>> sections;
-    for (std::size_t i = 0; i < in["sketch_ids"].size(); ++i) {
-        const json item = {{"id", in["sketch_ids"][i]}};
-        sections.push_back(sketchOf(context.document, item, "id"));
-    }
+    auto sections = sketchesOf(context, in, "sketch_ids", "first to last");
     if (sections.size() < 2) throw ArgError("a loft needs at least two sections");
+    std::vector<std::shared_ptr<doc::Sketch>> guides;
+    if (has(in, "guide_sketch_ids")) {
+        guides = sketchesOf(context, in, "guide_sketch_ids", "the curves it goes along");
+    }
+    for (const auto& guide : guides) {
+        if (std::find(sections.begin(), sections.end(), guide) != sections.end()) {
+            throw ArgError("sketch " + std::to_string(guide->id()) +
+                           " cannot be a section and a guide too");
+        }
+    }
     const std::string between = choice(in, "between", {"smooth", "straight"}, "smooth");
-    auto feature = std::make_unique<doc::LoftFeature>(std::move(sections));
+    auto feature = std::make_unique<doc::LoftFeature>(std::move(sections), std::move(guides));
     feature->setBetween(between == "straight" ? model::exact::Between::Straight
                                               : model::exact::Between::Smooth);
     feature->setOperation(operationOf(context, in));
@@ -263,15 +279,26 @@ void registerAdvancedTools(ToolRegistry& registry, const Context& context) {
     add({"loft",
          "Loft a solid through two or more sketches' closed profiles, first to last (for example "
          "a rectangle on XY and a smaller one on XY with offset 20). The profiles may be of "
-         "different shapes and have different numbers of corners, such as a square and a circle.",
-         object({{"sketch_ids", arraySchema(json{{"type", "integer"}}, "the sections, in order")},
-                 {"between",
-                  enumSchema({"smooth", "straight"},
-                             "through three or more sections: smooth (default) goes through all "
-                             "of them in one curved side; straight goes flat from each to the "
-                             "next, with an edge at every section")},
-                 {"operation", operationSchema()}},
-                {"sketch_ids"})},
+         "different shapes and have different numbers of corners, such as a square and a circle. "
+         "Guides steer its shape between them: curves its sides go along.",
+         object(
+             {{"sketch_ids", arraySchema(json{{"type", "integer"}}, "the sections, in order")},
+              {"guide_sketch_ids",
+               arraySchema(json{{"type", "integer"}},
+                           "sketches of guide curves, if any: each an open chain, such as an arc, "
+                           "or arcs and lines that run smoothly into one another, that touches "
+                           "the outline of every section from the first to the last, on a plane "
+                           "across the sections (for sections parallel to XY, on XZ or YZ). One "
+                           "sketch may hold several, such as the left and right side of a vase. "
+                           "One guide moves the outline, two also turn it and change its size, "
+                           "three or more stretch it")},
+              {"between",
+               enumSchema({"smooth", "straight"},
+                          "through three or more sections: smooth (default) goes through all "
+                          "of them in one curved side; straight goes flat from each to the "
+                          "next, with an edge at every section")},
+              {"operation", operationSchema()}},
+             {"sketch_ids"})},
         ToolAccess::Modify, &loft);
 
     add({"sweep",

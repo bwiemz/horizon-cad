@@ -957,6 +957,61 @@ TEST(ExactBuild, AFilletOfALoftIsExact) {
     EXPECT_GT(after, before - 10.0 * removed);
 }
 
+// A loft along guides follows them when they are drawn anew, and what is made of it follows that:
+// a hole down its middle, and its hollow.
+TEST(ExactBuild, ALoftFollowsItsGuides) {
+    Document part;
+    part.setType(hz::doc::DocumentType::Part);
+    // Out by 5 halfway, and in by as much: turned round the axis, as round as the ends are.
+    const double r = 42.5;
+    const double half = std::asin(20.0 / r);
+    const auto arc = [&](double way, bool isOut) {
+        const double beyond = isOut ? 27.5 : 47.5;
+        const bool isRight = (way > 0.0) == isOut;
+        return std::make_shared<hz::draft::DraftArc>(
+            Vec2(isOut ? -way * beyond : way * beyond, 20.0), r, (isRight ? 0.0 : kPi) - half,
+            (isRight ? 0.0 : kPi) + half);
+    };
+    const auto guides = std::make_shared<Sketch>(
+        hz::draft::SketchPlane(Vec3(0, 0, 0), Vec3(0, -1, 0), Vec3(1, 0, 0)));
+    for (const double way : {1.0, -1.0}) guides->addEntity(arc(way, true));
+    auto loft = std::make_unique<hz::doc::LoftFeature>(
+        std::vector<std::shared_ptr<Sketch>>{on(circle(0, 0, 10), 0), on(circle(0, 0, 10), 40)},
+        std::vector<std::shared_ptr<Sketch>>{guides});
+    loft->restoreFeatureID("vase");
+    add(part, std::move(loft));
+    // The integral of the square of how far out it is, c + sqrt(r^2 - z^2), or that taken from c.
+    const auto within = [&](double c, double way, double wall) {
+        const double by = r - way * wall;  // of its hollow, whose sides are as far from it all over
+        const double under = 20 * std::sqrt(by * by - 400) + by * by * std::asin(20 / by);
+        return kPi * (40 * c * c + way * 2 * c * under + 40 * by * by - 2 * 8000.0 / 3.0);
+    };
+    const double vase = within(-27.5, 1.0, 0.0), waist = within(47.5, -1.0, 0.0);
+    EXPECT_NEAR(massOf(exactPart(part)), vase, 1e-6 * vase);
+    EXPECT_EQ(part.solid()->faceCount(), 3u);
+    add(part, HoleFeature::make("vase/cap_top", Vec3(0, 0, 40), 4.0, 40.0));
+    EXPECT_NEAR(massOf(exactPart(part)), vase - 160 * kPi, 1e-6 * vase);
+
+    // Drawn anew, in the place of the others.
+    while (!guides->entities().empty()) guides->removeEntity(guides->entities().front()->id());
+    for (const double way : {1.0, -1.0}) guides->addEntity(arc(way, false));
+    EXPECT_NEAR(massOf(exactPart(part)), waist - 160 * kPi, 1e-6 * waist);
+
+    // Hollowed by 1, open at both ends.
+    part.featureTree().removeFeature(1);
+    using hz::topo::TopologyID;
+    add(part, std::make_unique<hz::doc::ShellFeature>(
+                  1.0, std::vector<TopologyID>{TopologyID::fromTag("vase/cap_top"),
+                                               TopologyID::fromTag("vase/cap_bottom")}));
+    EXPECT_NEAR(massOf(exactPart(part)), waist - within(47.5, -1.0, 1.0), 1e-5 * waist);
+
+    // One that no longer reaches a section says so.
+    guides->addEntity(std::make_shared<hz::draft::DraftLine>(Vec2(3, 0), Vec2(3, 40)));
+    EXPECT_FALSE(part.rebuildModel());
+    EXPECT_NE(part.lastBuildMessage().find("guide 1 (curve 3)"), std::string::npos)
+        << part.lastBuildMessage();
+}
+
 // A part with a loft and a sweep is exact through every feature after them, as before them: each
 // volume is its closed form.
 TEST(ExactBuild, APartStaysExactThroughLoftsAndSweeps) {

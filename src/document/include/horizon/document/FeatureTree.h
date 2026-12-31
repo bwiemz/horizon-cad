@@ -535,10 +535,12 @@ private:
 };
 
 /// Loft feature: the solid that goes through sketches, its sections, in their order, each a closed
-/// profile on its own plane. Built exactly (model::exact::loft).
+/// profile on its own plane; along others, its guides, where it has any. Built exactly
+/// (model::exact::loft).
 class LoftFeature : public Feature {
 public:
-    explicit LoftFeature(std::vector<std::shared_ptr<Sketch>> sections);
+    explicit LoftFeature(std::vector<std::shared_ptr<Sketch>> sections,
+                         std::vector<std::shared_ptr<Sketch>> guides = {});
 
     std::string name() const override;
     std::string featureID() const override;
@@ -556,7 +558,10 @@ public:
 
     bool createsNewBody() const override { return true; }
     const std::vector<std::shared_ptr<Sketch>>& sections() const { return m_sections; }
-    std::vector<std::shared_ptr<Sketch>> sketches() const override { return m_sections; }
+    /// Each with one curve that the sides hold, from the first section to the last, or several.
+    const std::vector<std::shared_ptr<Sketch>>& guides() const { return m_guides; }
+    /// The sections, and after them the guides.
+    std::vector<std::shared_ptr<Sketch>> sketches() const override;
 
     /// Smoothly through them all, or straight from each to the next, as every loft of a file of
     /// format 35 or older is.
@@ -565,6 +570,7 @@ public:
 
 private:
     std::vector<std::shared_ptr<Sketch>> m_sections;
+    std::vector<std::shared_ptr<Sketch>> m_guides;
     model::exact::Between m_between = model::exact::Between::Smooth;
     std::string m_featureID;
 
