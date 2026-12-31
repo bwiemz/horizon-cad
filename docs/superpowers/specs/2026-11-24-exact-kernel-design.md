@@ -1652,8 +1652,8 @@ took for smooth and never came near to. It now looks at each such place.
 *Checked:* 15 kinds against closed forms, at a thousandth, one and a hundred
 thousand times the size, with every fillet, bevel, shell, draft, view, section
 and sheet that the catalogue of lofts and sweeps goes through; 2,400 random ones,
-of which 22 are refused, each with a reason; cuts, blends and shells one after
-another on 64 random ones against point oracles; and 75 read by OpenCASCADE, with
+of which 21 are refused, each with a reason; cuts, blends and shells one after
+another on 80 random ones against point oracles; and 75 read by OpenCASCADE, with
 the same volume, area and topology, and the drawn curves on them. One takes 0.2
 to 3 ms, and along four winding splines 12 ms (budgets 15 and 60).
 
