@@ -665,7 +665,8 @@ private:
             for (std::size_t i = 1; i < breaks.size(); ++i) {
                 const double from = breaks[i - 1].at, by = breaks[i].at - from;
                 double most = 0.0;
-                for (const double part : {0.2, 0.5, 0.8}) {
+                // Beside a much shorter piece, it is off by the most near that end.
+                for (const double part : {0.06, 0.2, 0.35, 0.5, 0.65, 0.8, 0.94}) {
                     const double along = from + by * part;
                     const Move& move = moveAt(along);
                     const Through::Counts counts = through->countsAt(along);

@@ -28,6 +28,7 @@
 #include "horizon/geometry/surfaces/Surface.h"
 #include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/ExactLoft.h"
+#include "horizon/topology/ExactTolerance.h"
 #include "horizon/topology/Solid.h"
 
 using namespace hz::swept_cases;
@@ -122,6 +123,18 @@ TEST_P(ExactGuidedLofts, HoldWhatTheirFormulaSays) {
 
 INSTANTIATE_TEST_SUITE_P(Sizes, ExactGuidedLofts, ::testing::Values(1.0, 1e-3, 1e5));
 
+/// How far the sides are from what is drawn on a plane, at the most.
+double offOf(const topo::Solid& solid, const Entities& drawn, const SketchPlane& plane,
+             int parts = 8) {
+    double most = 0.0;
+    for (const auto& entity : drawn) {
+        for (const Vec2& at : alongOf(*entity, parts)) {
+            most = std::max(most, fromSides(solid, plane.localToWorld(at)));
+        }
+    }
+    return most;
+}
+
 /// Drawn at random: what they were drawn with lies on them, and each is sound.
 class ExactGuidedLoftsAtRandom : public ::testing::TestWithParam<double> {};
 
@@ -142,21 +155,34 @@ TEST_P(ExactGuidedLoftsAtRandom, HoldTheirSectionsAndTheirGuides) {
             continue;
         }
         ++made;
-        const auto expectOn = [&](const Entities& drawn, const SketchPlane& plane) {
-            for (const auto& entity : drawn) {
-                for (const Vec2& at : alongOf(*entity)) {
-                    EXPECT_LT(fromSides(*solid, plane.localToWorld(at)), 2e-6 * size);
-                }
-            }
-        };
-        for (const LoftSection& section : one.sections) expectOn(section.profile, section.plane);
-        for (const LoftGuide& guide : one.guides) expectOn(guide.path, guide.plane);
+        const double near = 0.5 * topo::exactTolerance(*solid).linear;
+        for (const LoftSection& section : one.sections) {
+            EXPECT_LT(offOf(*solid, section.profile, section.plane), near);
+        }
+        for (const LoftGuide& guide : one.guides) {
+            EXPECT_LT(offOf(*solid, guide.path, guide.plane), near);
+        }
         expectSound(std::move(solid));
     }
     EXPECT_GE(made, kLofts - 1);
 }
 
 INSTANTIATE_TEST_SUITE_P(Sizes, ExactGuidedLoftsAtRandom, ::testing::Values(1.0, 1e-2, 1e4));
+
+// The sides are fitted to the guides piece by piece. Beside a much shorter piece they leave a guide
+// the most near that end, and not in the middle: two that were off by twice the tolerance there.
+TEST(ExactLoftGuides, TheSidesHoldAGuideAllAlong) {
+    const std::vector<std::pair<unsigned, double>> cases = {{6, 0.3}, {1048, 0.8}};
+    for (const auto& [seed, wild] : cases) {
+        std::mt19937 rng(seed);
+        const GuidedCase one = randomGuided(rng, wild);
+        SCOPED_TRACE(one.name);
+        const SolidPtr solid = guided(one.sections, one.guides, one.between);
+        ASSERT_TRUE(solid);
+        EXPECT_LT(offOf(*solid, one.guides[0].path, one.guides[0].plane, 60),
+                  0.5 * topo::exactTolerance(*solid).linear);
+    }
+}
 
 /// What is cut out of one, rounded and hollowed is right as well. The random check of them has done
 /// so for thousands; these are a few of them.

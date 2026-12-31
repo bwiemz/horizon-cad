@@ -58,12 +58,11 @@ inline double fromSides(const topo::Solid& solid, const Vec3& point) {
     return least;
 }
 
-/// Places along an entity of a section, its ends among them.
-inline std::vector<Vec2> alongOf(const draft::DraftEntity& entity) {
+/// Places along an entity of a section or a guide, its ends among them: @p parts apart and one.
+inline std::vector<Vec2> alongOf(const draft::DraftEntity& entity, int parts = 8) {
     std::vector<Vec2> at;
-    constexpr int kPlaces = 8;
-    for (int i = 0; i <= kPlaces; ++i) {
-        const double f = static_cast<double>(i) / kPlaces;
+    for (int i = 0; i <= parts; ++i) {
+        const double f = static_cast<double>(i) / parts;
         const auto on = [&](Vec2 middle, double radius, double angle) {
             return middle + Vec2(std::cos(angle), std::sin(angle)) * radius;
         };
@@ -76,7 +75,7 @@ inline std::vector<Vec2> alongOf(const draft::DraftEntity& entity) {
             at.push_back(on(round->center(), round->radius(), 2 * kPi * f));
         } else if (const auto* spline = dynamic_cast<const draft::DraftSpline*>(&entity)) {
             const std::vector<Vec2> all = spline->evaluate();
-            at.push_back(all[(all.size() - 1) * static_cast<std::size_t>(i) / kPlaces]);
+            at.push_back(all[(all.size() - 1) * static_cast<std::size_t>(i) / parts]);
         }
     }
     return at;
