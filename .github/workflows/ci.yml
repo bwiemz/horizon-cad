@@ -146,8 +146,7 @@ jobs:
       - name: Install Linux dependencies
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          .github/scripts/apt-install.sh \
             libgl1-mesa-dev \
             libglu1-mesa-dev \
             libegl1-mesa-dev \
@@ -247,7 +246,7 @@ jobs:
       - name: Test the viewport on OpenGL
         if: always() && steps.configure.outcome == 'success' && matrix.preset == 'linux-debug'
         run: |
-          sudo apt-get install -y --no-install-recommends xvfb libgl1-mesa-dri
+          .github/scripts/apt-install.sh --no-update xvfb libgl1-mesa-dri
           Xvfb :98 -screen 0 1280x1024x24 &
           xvfb=$!
           sleep 2
@@ -273,7 +272,7 @@ jobs:
       - name: Start the application
         if: always() && steps.configure.outcome == 'success' && runner.os == 'Linux'
         run: |
-          sudo apt-get install -y --no-install-recommends xvfb libgl1-mesa-dri
+          .github/scripts/apt-install.sh --no-update xvfb libgl1-mesa-dri
           Xvfb :99 -screen 0 1280x1024x24 &
           xvfb=$!
           sleep 2
@@ -365,8 +364,7 @@ jobs:
 
       - name: Install Linux dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          .github/scripts/apt-install.sh \
             libgl1-mesa-dev \
             libglu1-mesa-dev \
             libegl1-mesa-dev \
@@ -531,8 +529,7 @@ jobs:
 
       - name: Install clang-format
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang-format-15
+          .github/scripts/apt-install.sh clang-format-15
 
       - name: Check formatting
         run: |
@@ -574,8 +571,7 @@ jobs:
 
       - name: Install dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          .github/scripts/apt-install.sh \
             clang-tidy-15 \
             libgl1-mesa-dev \
             libglu1-mesa-dev \
@@ -747,8 +743,7 @@ jobs:
 
       - name: Install Linux dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          .github/scripts/apt-install.sh \
             libgl1-mesa-dev \
             libglu1-mesa-dev \
             libegl1-mesa-dev \
@@ -848,8 +843,7 @@ jobs:
 
       - name: Install Linux dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          .github/scripts/apt-install.sh \
             libgl1-mesa-dev \
             libglu1-mesa-dev \
             libegl1-mesa-dev \
@@ -1017,8 +1011,7 @@ jobs:
 
       - name: Install Linux dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          .github/scripts/apt-install.sh \
             libgl1-mesa-dev \
             libglu1-mesa-dev \
             libegl1-mesa-dev \
@@ -1144,8 +1137,7 @@ jobs:
 
       - name: Install Linux dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          .github/scripts/apt-install.sh \
             libgl1-mesa-dev \
             libglu1-mesa-dev \
             libegl1-mesa-dev \
