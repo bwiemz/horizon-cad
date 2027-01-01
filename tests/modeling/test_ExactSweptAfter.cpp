@@ -265,6 +265,21 @@ TEST_P(ExactSweptShellOnce, IsMade) {
     expectHollowed(*part, one.wall, endsOf(*part, one.isBoth), 12);
 }
 
+TEST(ExactSweptShellTest, RoundingDoesNotDecideWhetherAnEdgeIsFound) {
+    // By one corner of this one two parts of a crossing end: the edge, and what goes off the other
+    // way. Which the corner is nearer to changes with the last digit of the wall.
+    const SweepCase drawn = randomSweep(197);
+    std::string why;
+    const SolidPtr part =
+        hz::model::exact::sweep(drawn.profile(), drawn.plane, drawn.path(), "b", &why);
+    ASSERT_NE(part, nullptr) << why;
+    const std::vector<topo::TopologyID> ends = endsOf(*part, true);
+    for (int i = -3; i <= 3; ++i) {
+        const auto result = hz::model::exact::shell(*part, 0.083 * (1.0 + i * 1e-14), ends, "s");
+        EXPECT_EQ(result.outcome, BooleanOutcome::Made) << i << ": " << result.reason;
+    }
+}
+
 INSTANTIATE_TEST_SUITE_P(
     Random, ExactSweptShellOnce,
     ::testing::Values(

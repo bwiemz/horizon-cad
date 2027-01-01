@@ -1752,28 +1752,33 @@ private:
                                         }),
                          places.end());
         }
-        // The branches it is on, in order: one it is on stays it as long as that can be.
+        // The branches it is on, in order: each the one that it is on for the most of them from
+        // there on. At a corner it may be as near to one that goes off the other way.
         std::vector<std::size_t> on;
         std::vector<Vec3> all;
         if (!isFree) all.push_back(start);
         all.insert(all.end(), places.begin(), places.end());
         if (!isFree) all.push_back(end);
-        for (const Vec3& p : all) {
-            double t = 0.0;
-            if (!on.empty() && off(on.back(), p, t) <= close) continue;
-            double least = close;
+        for (std::size_t i = 0; i < all.size();) {
+            std::size_t most = 0;
+            double least = 1e300;
             std::optional<std::size_t> best;
             for (std::size_t b = 0; b < branches.size(); ++b) {
-                const double apart = off(b, p, t);
-                if (apart <= least) {
-                    least = apart;
-                    best = b;
-                }
+                double t = 0.0;
+                const double apart = off(b, all[i], t);
+                if (!(apart <= close)) continue;
+                std::size_t count = 1;
+                while (i + count < all.size() && off(b, all[i + count], t) <= close) ++count;
+                if (count < most || (count == most && !(apart < least))) continue;
+                most = count;
+                least = apart;
+                best = b;
             }
             if (!best || branches[*best].curve->kind() != geo::CurveKind::Intersection) {
                 return std::nullopt;
             }
             on.push_back(*best);
+            i += most;
         }
         if (isFree && on.size() > 2 && on.front() == on.back()) on.pop_back();
         if (on.size() < 2) return std::nullopt;

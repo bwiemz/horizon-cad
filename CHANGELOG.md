@@ -40,6 +40,8 @@ work, not "post-1.0".
 - **More curved parts can be hollowed.** A side whose bend changes all at once, as
   one through curves drawn on end to end does, was often refused by Shell with
   "it could not be followed closely enough".
+  A bent tube could also be hollowed with one wall and refused with a wall a hair
+  thicker, as if there were no place left in it.
 - **Fillets whose radius changes along an edge.** Tick **The radius changes
   along the edges** in the Fillet form. Each chosen edge then has a radius where
   it starts and one where it ends, and the form says where on the part each is.
