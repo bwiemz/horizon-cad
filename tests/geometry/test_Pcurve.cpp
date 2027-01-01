@@ -743,6 +743,55 @@ TEST(Pcurve, ALineAlongAPatchsEdgeFollowsIt) {
     }
 }
 
+// An edge that is a side of its patch, by its control points, is the line along that side: where
+// the patch comes to a point, a dome's tip, a search by the nearest places finds any of it.
+TEST(Pcurve, ACurveThatIsASideOfItsPatchIsALine) {
+    const double w = std::sqrt(0.5);
+    const math::Vec3 tip(0, 0, 7);
+    const std::vector<math::Vec3> feet = {{3, 0, 0}, {3, 3, 0}, {0, 3, 0}};
+    std::vector<std::vector<math::Vec3>> points;
+    std::vector<std::vector<double>> weights;
+    for (std::size_t i = 0; i < 3; ++i) {
+        const double weight = i == 1 ? w : 1.0;
+        points.push_back({feet[i], feet[i] + tip, tip});
+        weights.push_back({weight, weight * w, weight});
+    }
+    const std::vector<double> knots{0, 0, 0, 1, 1, 1};
+    const NurbsSurface dome(points, weights, knots, knots, 2, 2);
+    const auto back = [](auto of) {
+        std::reverse(of.begin(), of.end());
+        return of;
+    };
+    for (const std::size_t i : {std::size_t{0}, std::size_t{2}}) {
+        const double u = i == 0 ? 0.0 : 1.0;
+        // As that is written, and with its weights all as many times as large, and the other way.
+        std::vector<double> scaled = weights[i];
+        for (double& weight : scaled) weight *= 3.0;
+        for (const NurbsCurve& side : {NurbsCurve(points[i], weights[i], knots, 2),
+                                       NurbsCurve(points[i], scaled, {2, 2, 2, 6, 6, 6}, 2)}) {
+            const double t0 = side.tMin(), t1 = side.tMax();
+            for (const auto& [from, to] : {std::pair{t0, t1}, std::pair{t1, t0}}) {
+                const Pcurve pc = pcurveOn(dome, side, from, to, 1e-7);
+                const Line2D* line = as<Line2D>(pc);
+                ASSERT_NE(line, nullptr) << pc.problem;
+                EXPECT_EQ(line->start().x, u);
+                EXPECT_EQ(line->end().x, u);
+                EXPECT_NEAR(line->start().y, from == t0 ? 0.0 : 1.0, 1e-15);
+                EXPECT_NEAR(line->end().y, from == t0 ? 1.0 : 0.0, 1e-15);
+                expectFollows(dome, side, from, to, pc, 1e-12);
+            }
+        }
+        const NurbsCurve turned(back(points[i]), back(weights[i]), knots, 2);
+        const Pcurve pc = pcurveOn(dome, turned, 0.0, 1.0, 1e-7);
+        const Line2D* line = as<Line2D>(pc);
+        ASSERT_NE(line, nullptr) << pc.problem;
+        EXPECT_EQ(line->start().y, 1.0);
+        expectFollows(dome, turned, 0.0, 1.0, pc, 1e-12);
+    }
+    const NurbsCurve foot(feet, {1.0, w, 1.0}, knots, 2);
+    EXPECT_NE(as<Line2D>(pcurveOn(dome, foot, 0.0, 1.0, 1e-7)), nullptr);
+}
+
 // A curve that stands off its surface says how far it stands off, apart from how well any fit
 // follows it: no pcurve comes nearer than that, so a caller that may allow the gap (an imported
 // edge, its tolerance grown to cover it) fits again beyond it rather than chasing it. A closed

@@ -189,7 +189,7 @@ TEST(ExactLoftGuides, TheSidesHoldAGuideAllAlong) {
 class ExactGuidedLoftsAfter : public ::testing::TestWithParam<unsigned> {};
 
 TEST_P(ExactGuidedLoftsAfter, AreRightAfterEveryStep) {
-    const AfterSwept after = SweptFuzz(GetParam(), true).run();
+    const AfterSwept after = SweptFuzz(GetParam(), SweptKind::AlongGuides).run();
     EXPECT_EQ(after.wrong, "");
     EXPECT_EQ(after.steps.at("drawn"), "");
     EXPECT_EQ(after.steps.at("cut"), "");

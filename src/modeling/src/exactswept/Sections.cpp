@@ -316,8 +316,9 @@ double wrapped(double place) {
     return rest < 1.0 ? rest : 0.0;
 }
 
-LoftOutline::LoftOutline(const draft::SketchPlane& plane, Loop loop, bool isTurned)
-    : m_plane(plane), m_loop(std::move(loop)), m_way(plane.normal()) {
+LoftOutline::LoftOutline(const draft::SketchPlane& plane, Loop loop, bool isTurned,
+                         std::string name)
+    : m_plane(plane), m_loop(std::move(loop)), m_way(plane.normal()), m_name(std::move(name)) {
     if (isTurned) {
         reverse(m_loop);
         m_way = m_way * -1.0;
@@ -332,6 +333,22 @@ LoftOutline::LoftOutline(const draft::SketchPlane& plane, Loop loop, bool isTurn
     }
     for (double& start : m_starts) start /= m_length;
     m_centre = moment / m_length;
+}
+
+LoftOutline LoftOutline::pointFrom(const LoftOutline& next, const Vec3& at, bool isRounded,
+                                   std::string name) {
+    LoftOutline point = next;
+    const draft::SketchPlane& plane = next.plane();
+    const Vec3 by = at - plane.localToWorld(next.centre());
+    point.m_plane = draft::SketchPlane(plane.origin() + by, plane.normal(), plane.xAxis());
+    point.m_name = std::move(name);
+    point.m_point = at;
+    point.m_isRounded = isRounded;
+    return point;
+}
+
+Vec3 LoftOutline::placeAt(double place) const {
+    return m_point ? *m_point : m_plane.localToWorld(at(place));
 }
 
 Vec3 LoftOutline::area() const {

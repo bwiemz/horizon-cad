@@ -80,7 +80,7 @@ double parameterOf(const Rows& rows, std::size_t row, const Vec3& point) {
     return at;
 }
 
-/// Where the guide @p guide touches the section @p k.
+/// Where the guide @p guide touches the section @p k; of a point, on the outline that this is.
 Vec3 touchOf(const Span& span, std::size_t guide, std::size_t k) {
     const LoftOutline& on = span.section(k);
     return on.plane().localToWorld(on.at(span.guides[guide]->places[span.first + k]));
@@ -106,10 +106,11 @@ std::vector<Weighted> acrossAt(const Rows& rows, double at) {
 /// The outline at some height, moved.
 struct Move {
     Slice slice;
-    Through::Counts counts;  ///< of the sections' control points there
-    Vec2 from, to;           ///< the middle of the outline's places, and of the guides'
-    Vec2 x, y;               ///< where a step along each axis goes
-    std::vector<Vec2> left;  ///< from where each of the outline's places goes to the guide
+    Through::Counts counts;    ///< of the sections' control points there
+    Vec2 from, to;             ///< the middle of the outline's places, and of the guides'
+    Vec2 x, y;                 ///< where a step along each axis goes
+    std::vector<Vec2> left;    ///< from where each of the outline's places goes to the guide
+    std::optional<Vec3> only;  ///< the point that all of it is at, where the loft comes to one
 
     Vec2 of(const Vec2& at) const {
         const Vec2 by = at - from;
@@ -124,15 +125,19 @@ public:
         : m_span(span), m_pace(pace) {
         for (std::size_t k = 0; k < span.count(); ++k) m_slices.push_back(slice(k));
         for (std::size_t j = 0; j < span.guides.size(); ++j) {
-            std::vector<Weighted> mark, miss;
+            std::vector<Weighted> mark, miss, alone;
             for (std::size_t k = 0; k < span.count(); ++k) {
                 const Vec2 at = m_slices[k].flat(pointOf(marks[j][k]));
+                // At a point it is to be there, which is where the plane has its middle.
+                const Vec2 to = span.section(k).isPoint() ? Vec2() : at;
                 const Followed& one = *span.guides[j];
-                const Vec2 off = m_slices[k].flat(one.guide.at(one.at[span.first + k])) - at;
+                const Vec2 off = m_slices[k].flat(one.guide.at(one.at[span.first + k])) - to;
                 mark.push_back(weighted({at.x, at.y, 0.0}, marks[j][k][3]));
+                alone.push_back(weighted({to.x, to.y, 0.0}, marks[j][k][3]));
                 miss.push_back(weighted({off.x, off.y, 0.0}, 1.0));
             }
             m_marks.push_back(pace.between().controls(std::move(mark)));
+            m_alone.push_back(pace.between().controls(std::move(alone)));
             m_misses.push_back(pace.between().controls(std::move(miss)));
         }
         weigh();
@@ -175,8 +180,20 @@ public:
         move.to = to;
         const double turned = (1.0 - m_stretched) * m_turned;
         const double still = (1.0 - m_stretched) * (1.0 - m_turned);
-        move.x = Vec2(still, 0.0);
-        move.y = Vec2(0.0, still);
+        double large = 1.0;
+        if (comesToPoint()) {
+            // As large as it is about its middle where that suits the guides best.
+            double along = 0.0, all = 0.0;
+            for (std::size_t j = 0; j < ours.size(); ++j) {
+                along += ours[j].dot(theirs[j]);
+                all += ours[j].dot(ours[j]);
+            }
+            keepUp(all, m_reach);
+            large = along / all;
+            move.to = to * (1.0 - still) + figure.middle * (still * large);
+        }
+        move.x = Vec2(still * large, 0.0);
+        move.y = Vec2(0.0, still * large);
         if (turned > 0.0) {
             keepUp(figure.size, m_size);
             const Vec2 by = Vec2(with, aside) * (turned / figure.size);
@@ -192,18 +209,22 @@ public:
         for (std::size_t j = 0; j < ours.size(); ++j) {
             move.left.push_back(theirs[j] - move.of(ours[j]));
         }
+        const std::size_t end = along > 0.5 ? m_span.count() - 1 : 0;
+        const LoftOutline& on = m_span.section(end);
+        if (on.isPoint() && along == m_pace.sections()[end]) move.only = on.placeAt(0.0);
         return move;
     }
 
-    /// Whether the guides are where the outline has them at every height, and nothing turns.
+    /// Whether the guides are where a loft without them has them at every height, and nothing
+    /// turns.
     bool areIdle(double near) {
         if (!m_pace.isParallel()) return false;
         return everywhere([&](double along) {
             const Pace::State& state = m_pace.at(along);
             const Slice slice = m_pace.sliceAt(state.height);
             const Through::Counts counts = m_pace.between().countsAt(state.height);
-            for (std::size_t j = 0; j < m_marks.size(); ++j) {
-                const Vec3 mark = pointOf(counts.of(m_marks[j]));
+            for (std::size_t j = 0; j < m_alone.size(); ++j) {
+                const Vec3 mark = pointOf(counts.of(m_alone[j]));
                 const Vec3 miss = pointOf(counts.of(m_misses[j]));
                 const Vec2 off = slice.flat(m_span.guides[j]->guide.at(state.at[j])) -
                                  Vec2(mark.x + miss.x, mark.y + miss.y);
@@ -246,6 +267,10 @@ private:
 
     Slice slice(std::size_t k) const { return m_pace.sliceAt(m_span.heights[k]); }
 
+    bool comesToPoint() const {
+        return m_span.section(0).isPoint() || m_span.section(m_span.count() - 1).isPoint();
+    }
+
     /// Refuses an outline whose places come to nearly nothing between the sections: @p size, where
     /// they are @p least on them.
     static void keepUp(double size, double least) {
@@ -269,7 +294,7 @@ private:
     void weigh() {
         const std::size_t n = m_marks.size();
         double turned = 0.0, stretched = 0.0;
-        m_size = m_breadth = std::numeric_limits<double>::infinity();
+        m_size = m_breadth = m_reach = std::numeric_limits<double>::infinity();
         for (std::size_t k = 0; k < m_span.count(); ++k) {
             const LoftOutline& section = m_span.section(k);
             std::vector<Vec2> marks;
@@ -277,6 +302,9 @@ private:
                 marks.push_back(m_slices[k].flat(touchOf(m_span, j, k)));
             }
             const Figure figure(marks);
+            double reach = 0.0;
+            for (const Vec2& mark : marks) reach += mark.dot(mark);
+            m_reach = std::min(m_reach, reach);
             m_size = std::min(m_size, figure.size);
             m_breadth = std::min(m_breadth, figure.breadth());
             constexpr int kPlaces = 64;
@@ -312,10 +340,13 @@ private:
     const Span& m_span;
     Pace& m_pace;
     std::vector<Slice> m_slices;
-    std::vector<std::vector<Weighted>> m_marks, m_misses;
+    /// Where the outline has the guides, and by how much they miss it on the sections; and where a
+    /// loft without them does, which is the same but where it comes to a point.
+    std::vector<std::vector<Weighted>> m_marks, m_misses, m_alone;
     /// How much of how two guides would move the outline it is moved by, and of how three would.
     double m_turned = 0.0, m_stretched = 0.0;
-    double m_size = 0.0, m_breadth = 0.0;  ///< of the guides' places, the least on any section
+    /// Of the guides' places, the least on any section; and how far they are from its middle.
+    double m_size = 0.0, m_breadth = 0.0, m_reach = 0.0;
 };
 
 /// How far a control point is moved by what is left at one guide, and at the next one round.
@@ -554,6 +585,7 @@ private:
 
     static Weighted moved(const Move& move, const std::vector<Weighted>& base, const Share& share) {
         const Weighted at = move.counts.of(base);
+        if (move.only) return weighted(*move.only, at[3]);
         const Vec2 to = move.of({at[0] / at[3], at[1] / at[3]}) +
                         move.left[share.one] * (1.0 - share.by) + move.left[share.next] * share.by;
         return weighted(move.slice.place(to), at[3]);
@@ -699,7 +731,8 @@ private:
         if (isFlat) {
             if (auto plane = flatThrough(net.made, kSame * m_near)) return plane;
         }
-        auto surface = surfaceOn(net.made, rows.knots, rows.degree, through);
+        auto surface =
+            surfaceOn(net.made, {rows.knots, rows.degree}, {through.knots(), through.degree()});
         if (surface) return surface;
         throw Refusal{
             "its curves change too much from one section to the next to go through smoothly"};

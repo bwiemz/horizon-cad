@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -61,9 +62,45 @@ std::vector<std::shared_ptr<doc::Sketch>> sketchesOf(const CadContext& context, 
     return sketches;
 }
 
+/// Of a loft's "start_point" and "end_point", which are @p where.
+json loftPointSchema(const std::string& where) {
+    json schema = object(
+        {{"height", numberSchema("mm from that section's plane, the way the loft goes there (with "
+                                 "one section, along its plane's normal to an end point and "
+                                 "against it to a start point); negative goes back into the loft, "
+                                 "for a hollow end")},
+         {"x", numberSchema("mm along the sketch's x axis from over the middle of its outline, "
+                            "default 0")},
+         {"y", numberSchema("the same along its y axis, default 0")},
+         {"rounded", booleanSchema("true: round to it, as a dome; default false: sharp")}},
+        {"height"});
+    schema["description"] = "a point " + where + " that the loft comes to, if it is to";
+    return schema;
+}
+
+/// The point that a loft starts or ends at, which @p in says as @p key, if it does.
+std::optional<model::LoftPoint> loftPointOf(const json& in, const char* key) {
+    if (!has(in, key)) return std::nullopt;
+    const json& given = in[key];
+    if (!given.is_object()) {
+        throw ArgError("\"" + std::string(key) + "\" must be an object with a \"height\"");
+    }
+    model::LoftPoint point;
+    point.height = number(given, "height");
+    if (point.height == 0.0) {
+        throw ArgError("the height of \"" + std::string(key) + "\" cannot be 0");
+    }
+    point.aside = {number(given, "x", 0.0), number(given, "y", 0.0)};
+    point.isRounded = boolean(given, "rounded", false);
+    return point;
+}
+
 ToolResult loft(const CadContext& context, const json& in) {
     auto sections = sketchesOf(context, in, "sketch_ids", "first to last");
-    if (sections.size() < 2) throw ArgError("a loft needs at least two sections");
+    const model::LoftEnds ends{loftPointOf(in, "start_point"), loftPointOf(in, "end_point")};
+    if (sections.empty() || (sections.size() < 2 && !ends.start && !ends.end)) {
+        throw ArgError("a loft needs at least two sections, or one and a point");
+    }
     std::vector<std::shared_ptr<doc::Sketch>> guides;
     if (has(in, "guide_sketch_ids")) {
         guides = sketchesOf(context, in, "guide_sketch_ids", "the curves it goes along");
@@ -78,6 +115,7 @@ ToolResult loft(const CadContext& context, const json& in) {
     auto feature = std::make_unique<doc::LoftFeature>(std::move(sections), std::move(guides));
     feature->setBetween(between == "straight" ? model::exact::Between::Straight
                                               : model::exact::Between::Smooth);
+    feature->setEnds(ends);
     feature->setOperation(operationOf(context, in));
     return addFeature(context, std::move(feature), "Loft");
 }
@@ -280,9 +318,13 @@ void registerAdvancedTools(ToolRegistry& registry, const Context& context) {
          "Loft a solid through two or more sketches' closed profiles, first to last (for example "
          "a rectangle on XY and a smaller one on XY with offset 20). The profiles may be of "
          "different shapes and have different numbers of corners, such as a square and a circle. "
+         "It can also start or end at a point past them, sharp like a cone's or a spire's, or "
+         "rounded like a dome's or a nose's; one sketch and a point are enough. "
          "Guides steer its shape between them: curves its sides go along.",
          object(
              {{"sketch_ids", arraySchema(json{{"type", "integer"}}, "the sections, in order")},
+              {"start_point", loftPointSchema("before the first section")},
+              {"end_point", loftPointSchema("past the last section")},
               {"guide_sketch_ids",
                arraySchema(json{{"type", "integer"}},
                            "sketches of guide curves, if any: each an open chain, such as an arc, "
@@ -291,7 +333,8 @@ void registerAdvancedTools(ToolRegistry& registry, const Context& context) {
                            "across the sections (for sections parallel to XY, on XZ or YZ). One "
                            "sketch may hold several, such as the left and right side of a vase. "
                            "One guide moves the outline, two also turn it and change its size, "
-                           "three or more stretch it")},
+                           "three or more stretch it. With a point at an end, every guide goes "
+                           "through that too, and says how the loft comes to it")},
               {"between",
                enumSchema({"smooth", "straight"},
                           "through three or more sections: smooth (default) goes through all "

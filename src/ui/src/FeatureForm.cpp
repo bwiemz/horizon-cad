@@ -155,6 +155,11 @@ void FeatureForm::wide(QWidget* fields) {
     m_form->addRow(fields);
 }
 
+void FeatureForm::setShown(QWidget* field, bool isShown) {
+    field->setVisible(isShown);
+    if (QWidget* label = m_form->labelForField(field)) label->setVisible(isShown);
+}
+
 bool FeatureForm::exec() {
     auto* buttons =
         new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &m_dialog);

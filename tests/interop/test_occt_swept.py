@@ -78,6 +78,14 @@ class AskedFor(unittest.TestCase):
         outline.pop()
         self.assertFalse(oc.asked_for(loft))
 
+    def test_a_loft_to_a_point_that_is_sharp(self) -> None:
+        loft: dict[str, Any] = copy.deepcopy(LOFT)
+        loft["sections"].pop()
+        loft["end"] = {"at": [0, 0, 6], "rounded": False}
+        self.assertTrue(oc.asked_for(loft))
+        loft["start"] = {"at": [0, 0, -5], "rounded": True}
+        self.assertFalse(oc.asked_for(loft))
+
     def test_a_sweep_whose_profile_is_square_to_its_path(self) -> None:
         self.assertTrue(oc.asked_for({"kind": "sweep", "slanted": False}))
         self.assertFalse(oc.asked_for({"kind": "sweep", "slanted": True}))

@@ -317,6 +317,14 @@ public:
     /// "segments", "arcSegments" and "count" are counts, "operation" a
     /// choice, and anything else a length.
     virtual ParameterKind parameterKind(const std::string& name) const;
+    /// Whether parameter @p name changes anything where all of them are @p values: not, say, how
+    /// high the point is that a loft ends at where it ends at a section. All do unless it is said.
+    virtual bool usesParameter(const std::string& name,
+                               const std::map<std::string, double>& values) const {
+        (void)name;
+        (void)values;
+        return true;
+    }
 
     /// The directions and points that place the feature, in world
     /// coordinates: an extrusion's direction, a revolve's axis. A point's
@@ -535,8 +543,8 @@ private:
 };
 
 /// Loft feature: the solid that goes through sketches, its sections, in their order, each a closed
-/// profile on its own plane; along others, its guides, where it has any. Built exactly
-/// (model::exact::loft).
+/// profile on its own plane; from a point or to one, where it has those; along other sketches, its
+/// guides, where it has any. Built exactly (model::exact::loft).
 class LoftFeature : public Feature {
 public:
     explicit LoftFeature(std::vector<std::shared_ptr<Sketch>> sections,
@@ -548,12 +556,16 @@ public:
                                       std::string* reason = nullptr) const override;
     std::vector<std::string> formerSides(const std::string& side,
                                          const std::string& facet) const override;
-    /// How it goes between its sections, "between", reported where it has more than two: through
-    /// two either way is the same.
+    /// How it goes between its sections, "between": through two and no point either way is the
+    /// same. "start" and "stop", whether it starts at its first section and stops at its last or at
+    /// a point, sharp or rounded; and of each of the two points "...Height", "...X" and "...Y",
+    /// kept for when there is one.
     std::map<std::string, double> parameters() const override;
     bool setParameter(const std::string& name, double value) override;
     ParameterKind parameterKind(const std::string& name) const override;
     std::vector<std::string> parameterChoices(const std::string& name) const override;
+    bool usesParameter(const std::string& name,
+                       const std::map<std::string, double>& values) const override;
     void restoreFeatureID(const std::string& id) override;
 
     bool createsNewBody() const override { return true; }
@@ -568,9 +580,20 @@ public:
     model::exact::Between between() const { return m_between; }
     void setBetween(model::exact::Between between) { m_between = between; }
 
+    /// The points that it starts and stops at, where it has any.
+    model::LoftEnds ends() const;
+    void setEnds(const model::LoftEnds& ends);
+
 private:
+    /// Where it starts or stops.
+    struct End {
+        bool isPoint = false;
+        model::LoftPoint point{10.0, {}, false};  ///< what it is, or would be
+    };
+
     std::vector<std::shared_ptr<Sketch>> m_sections;
     std::vector<std::shared_ptr<Sketch>> m_guides;
+    End m_start, m_stop;
     model::exact::Between m_between = model::exact::Between::Smooth;
     std::string m_featureID;
 

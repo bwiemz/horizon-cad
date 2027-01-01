@@ -20,6 +20,7 @@
 
 #include "ExactBlendOracle.h"
 #include "ExactGuideRandom.h"
+#include "ExactPointRandom.h"
 #include "ExactShapes.h"
 #include "ExactSweepRandom.h"
 #include "ExactSweptRandom.h"
@@ -48,10 +49,11 @@ constexpr int kPlaces = 16;
 constexpr std::size_t kWork = 18'000'000;
 
 /// What swept() makes.
-enum class Kind { Loft, Guided, Sweep };
+enum class Kind { Loft, Guided, Pointed, Sweep };
 
-/// A loft, one along guides or a sweep as the tests draw them, of the two next bytes; the one after
-/// them is how wild it is, or whether it goes along splines too. Null where it cannot be made.
+/// A loft, one along guides or to a point, or a sweep as the tests draw them, of the two next
+/// bytes; the one after them is how wild it is, or whether it goes along splines too. Null where it
+/// cannot be made.
 SolidPtr swept(Reader& in, Kind kind) {
     const unsigned high = in.byte();
     const unsigned seed = 256 * high + in.byte();
@@ -62,6 +64,10 @@ SolidPtr swept(Reader& in, Kind kind) {
         std::mt19937 rng(seed);
         const auto drawn = hz::swept_cases::randomGuided(rng, wild);
         made = hz::model::exact::loft(drawn.sections, drawn.guides, drawn.between, "a", &why);
+    } else if (kind == Kind::Pointed) {
+        std::mt19937 rng(seed);
+        const auto drawn = hz::swept_cases::randomPointed(rng, wild);
+        made = hz::model::exact::loft(drawn.sections, drawn.ends, {}, drawn.between, "a", &why);
     } else if (kind == Kind::Loft) {
         std::mt19937 rng(seed);
         const auto drawn = hz::swept_cases::randomLoft(rng, wild).drawn;
@@ -79,7 +85,10 @@ SolidPtr part(Reader& in) {
     const int first = in.byte();
     const int kind = first % 4;
     if (kind == 3) return swept(in, Kind::Sweep);
-    if (kind == 2) return swept(in, first < 128 ? Kind::Loft : Kind::Guided);
+    if (kind == 2) {
+        if (first < 128) return swept(in, Kind::Loft);
+        return swept(in, first % 8 == 2 ? Kind::Guided : Kind::Pointed);
+    }
     const bool two = kind == 1;
     const std::optional<Shape> one = shape(in, nullptr);
     if (!one) return nullptr;

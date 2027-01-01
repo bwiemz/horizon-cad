@@ -19,6 +19,7 @@
 #include "ExactBlendOracle.h"
 #include "ExactBooleanCases.h"
 #include "ExactGuideRandom.h"
+#include "ExactPointRandom.h"
 #include "ExactShapes.h"
 #include "ExactShellOracle.h"
 #include "ExactSweepRandom.h"
@@ -40,14 +41,17 @@ struct AfterSwept {
     std::string wrong;
 };
 
+/// What is drawn: a loft between sections or a sweep, a loft along guides, or one that starts or
+/// ends at a point.
+enum class SweptKind { Plain, AlongGuides, ToAPoint };
+
 /// What is made of one random loft or sweep.
 class SweptFuzz {
 public:
     using Solid = std::unique_ptr<topo::Solid>;
 
-    /// Of a loft or a sweep, or of a loft along guides where it @p isGuided.
-    explicit SweptFuzz(unsigned seed, bool isGuided = false)
-        : m_seed(seed), m_isGuided(isGuided), m_rng(seed) {}
+    explicit SweptFuzz(unsigned seed, SweptKind of = SweptKind::Plain)
+        : m_seed(seed), m_of(of), m_rng(seed) {}
 
     AfterSwept run() {
         const Solid part = after({&SweptFuzz::cut, &SweptFuzz::blend});
@@ -82,7 +86,7 @@ private:
     }
 
     unsigned m_seed;
-    bool m_isGuided;
+    SweptKind m_of;
     std::mt19937 m_rng;
     double m_extent = 0.0;
     AfterSwept m_after;
@@ -93,9 +97,12 @@ private:
         std::string why;
         Solid part;
         const unsigned kind = m_seed % 3;
-        if (m_isGuided) {
+        if (m_of == SweptKind::AlongGuides) {
             const GuidedCase one = randomGuided(m_rng, among(0.0, 0.8));
             part = model::exact::loft(one.sections, one.guides, one.between, "b", &why);
+        } else if (m_of == SweptKind::ToAPoint) {
+            const PointedLoft one = randomPointed(m_rng, among(0.0, 0.8));
+            part = model::exact::loft(one.sections, one.ends, {}, one.between, "b", &why);
         } else if (kind == 0) {
             const LoftCase one = randomLoft(m_rng, among(0.0, 1.0)).drawn;
             part = model::exact::loft(one.sections, one.between, "b", &why);

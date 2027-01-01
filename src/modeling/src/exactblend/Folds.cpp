@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "DomeWall.h"
 #include "Offset.h"
 #include "horizon/geometry/curves/Curve2D.h"
 #include "horizon/geometry/curves/NurbsCurve.h"
@@ -21,6 +22,14 @@ namespace hz::model::exact {
 using math::Vec3;
 
 namespace {
+
+/// How far off a plane something may be that is to be in it, of the margin.
+constexpr double kLevel = 0.01;
+
+/// All of @p surface.
+geo::intersect::UvBox wholeOf(const geo::NurbsSurface& surface) {
+    return {surface.uRange(), surface.vRange()};
+}
 
 /// The control points of a part of a B-spline in rows, with their weights.
 class Net {
@@ -102,6 +111,20 @@ public:
                 least = std::min(least, by);
                 most = std::max(most, by);
             }
+            // Where both rows end at one point, all of that is towards it or away, by some share of
+            // how far each point is from there: next to it there is as little as of the steps.
+            const auto tip = tipOf(i);
+            if (tip && most > least) {
+                const Vec3& to = at(i, *tip);
+                for (std::size_t j = 0; j < m_columns; ++j) {
+                    if (j == *tip) continue;
+                    const double grows = weightAt(i + 1, j) / weightAt(i, j);
+                    const Vec3 by = at(i + 1, j) - at(i, j), off = at(i, j) - to;
+                    add(by + off * (1.0 - most / grows), ways);
+                    add(by + off * (1.0 - least / grows), ways);
+                }
+                continue;
+            }
             const double ratio = std::sqrt(most / least);
             const double leeway =
                 static_cast<double>(m_columns - 1) * (ratio - 1.0) / (ratio + 1.0);
@@ -121,6 +144,14 @@ public:
         return ways;
     }
 
+    /// The point that all of the first row is at, if it is one.
+    std::optional<Vec3> firstPoint() const {
+        for (std::size_t j = 1; j < m_columns; ++j) {
+            if (at(0, j).distanceTo(at(0, 0)) > 1e3 * m_least) return std::nullopt;
+        }
+        return at(0, 0);
+    }
+
     /// Ways that make up whatever going along the first row comes to.
     std::vector<Vec3> alongFirst() const {
         std::vector<Vec3> ways;
@@ -138,6 +169,14 @@ private:
 
     const Vec3& at(std::size_t i, std::size_t j) const { return m_points[i * m_columns + j]; }
     double weightAt(std::size_t i, std::size_t j) const { return m_weights[i * m_columns + j]; }
+
+    /// The column, of the first and the last, where the row @p i and the next are at one point.
+    std::optional<std::size_t> tipOf(std::size_t i) const {
+        for (const std::size_t j : {std::size_t{0}, m_columns - 1}) {
+            if (at(i + 1, j).distanceTo(at(i, j)) <= m_least) return j;
+        }
+        return std::nullopt;
+    }
 
     void add(const Vec3& by, std::vector<Vec3>& ways) const {
         const double length = by.length();
@@ -262,8 +301,38 @@ public:
         return std::nullopt;
     }
 
+    /// The sheet of @p dome's wall, which is under @p face, away from what is under @p edge there:
+    /// all of it, or no more than the half of it on that side. None where the edge does not go up
+    /// one of its sides. Not for longer than the dome.
+    static std::optional<Sheet> under(const DomeWall& dome, const FaceDomain& face,
+                                      const topo::Edge& edge, bool isHalf) {
+        const topo::HalfEdge* h =
+            edge.halfEdge->face == face.face ? edge.halfEdge : edge.halfEdge->twin;
+        if (h->face != face.face || !h->pcurve) return std::nullopt;
+        geo::intersect::UvBox box = wholeOf(dome.wall());
+        const double near = 1e-9 * (box.u.max - box.u.min);
+        for (const bool isAtMax : {false, true}) {
+            const double side = isAtMax ? box.u.max : box.u.min;
+            const auto isThere = [&](double t) {
+                const math::Vec2 uv = h->pcurve->evaluate(t);
+                return std::abs((dome.isRoundU() ? uv.x : uv.y) - side) <= near;
+            };
+            if (!isThere(h->pcurveStart) || !isThere(0.5 * (h->pcurveStart + h->pcurveEnd)) ||
+                !isThere(h->pcurveEnd)) {
+                continue;
+            }
+            const double middle = 0.5 * (box.u.min + box.u.max);
+            if (isHalf) (isAtMax ? box.u.min : box.u.max) = middle;
+            return Sheet(Cells(dome.wall(), box, 1, 1), box, true, isAtMax);
+        }
+        return std::nullopt;
+    }
+
     /// Turns it round, so that it goes along the edge the other way.
-    void turn() { m_isTurned = !m_isTurned; }
+    void turn() {
+        m_isTurned = !m_isTurned;
+        std::swap(m_tips[0], m_tips[1]);
+    }
 
     Cells& cells() { return m_cells; }
 
@@ -284,6 +353,18 @@ public:
     int alongOf(const Cell& cell) const {
         const int k = m_isAlongV ? cell.j : cell.i;
         return m_isTurned ? countOf(cell) - 1 - k : k;
+    }
+
+    /// The point that the whole of the sheet comes to where the edge ends, or starts, as at the tip
+    /// of a cone, if it does and @p cell is there.
+    std::optional<Vec3> tipOf(const Cell& cell) const {
+        const int along = alongOf(cell);
+        for (const bool isLast : {false, true}) {
+            if (along == (isLast ? countOf(cell) - 1 : 0) && m_tips[isLast ? 1 : 0]) {
+                return m_tips[isLast ? 1 : 0];
+            }
+        }
+        return std::nullopt;
     }
 
     /// The net of @p cell with the edge's side of it first.
@@ -322,11 +403,17 @@ public:
 
 private:
     Sheet(Cells cells, const geo::intersect::UvBox& box, bool isAlongV, bool isAtMax)
-        : m_cells(std::move(cells)), m_box(box), m_isAlongV(isAlongV), m_isAtMax(isAtMax) {}
+        : m_cells(std::move(cells)), m_box(box), m_isAlongV(isAlongV), m_isAtMax(isAtMax) {
+        const Net& all = m_cells.first().front().net;
+        if (all.points().empty()) return;
+        const Net rows = m_isAlongV ? all.turned() : all;
+        m_tips = {rows.firstPoint(), rows.reversed().firstPoint()};
+    }
 
     Cells m_cells;
     geo::intersect::UvBox m_box;
     bool m_isAlongV, m_isAtMax, m_isTurned = false;
+    std::array<std::optional<Vec3>, 2> m_tips;  ///< where the edge starts, and where it ends
     std::map<std::pair<int, int>, Stretch> m_stretches;
 
     geo::intersect::UvBox boxOf(int k, int cuts) const {
@@ -384,6 +471,9 @@ bool meetOnlyThere(Sheet& a, Cell& one, Sheet& b, Cell& other, double margin) {
             shared.push_back(a.onEdge(static_cast<double>(a.alongOf(one) + (by > 0 ? 1 : 0)) /
                                       Sheet::countOf(one)));
         }
+        // Two that come to the point where the edge ends meet there as well.
+        const auto tip = a.tipOf(one);
+        if (tip && b.tipOf(other)) shared.push_back(*tip);
         if (isPlaneBetween(one.net.points(), other.net.points(), shared, margin)) return true;
     }
     if (one.cuts == kMost) return false;
@@ -671,7 +761,19 @@ public:
     Folding(const geo::NurbsSurface& surface, double margin)
         : m_cells(surface, {surface.uRange(), surface.vRange()}, alongFor(surface.closedU()),
                   alongFor(surface.closedV())),
-          m_margin(margin) {}
+          m_margin(margin) {
+        const Net along = Net::of(surface, {surface.uRange(), surface.vRange()});
+        if (along.points().empty()) return;
+        const Net across = along.turned();
+        for (const bool isAtMax : {false, true}) {
+            for (const bool isAcrossU : {true, false}) {
+                const Net& rows = isAcrossU ? along : across;
+                const auto at = isAtMax ? rows.reversed().firstPoint() : rows.firstPoint();
+                if (at) m_tips.push_back({*at, isAcrossU, isAtMax});
+            }
+        }
+        for (const Tip& tip : m_tips) m_places.push_back(tip.at);
+    }
 
     bool isClear() { return isClearAlong() || areClear(m_cells.first()); }
 
@@ -684,6 +786,16 @@ private:
 
     Cells m_cells;
     double m_margin;
+
+    /// A point that a whole side of it is, as at the tip of a cone: whatever is at that side meets
+    /// there.
+    struct Tip {
+        Vec3 at;
+        bool isAcrossU = false;  ///< whether that is where u ends, or v
+        bool isAtMax = false;
+    };
+    std::vector<Tip> m_tips;
+    std::vector<Vec3> m_places;  ///< where they are
 
     /// A part of it from side to side, all of which goes on one way along it: the rows of its net
     /// do.
@@ -785,7 +897,7 @@ private:
             each->parts = std::make_shared<const InParts>(partOver(
                 on, {isAlongU ? each->part : on.uRange(), isAlongU ? on.vRange() : each->part}));
         }
-        return areInPartsApart(*one.parts, *other.parts, {}, m_margin);
+        return areInPartsApart(*one.parts, *other.parts, m_places, m_margin);
     }
 
     bool areClear(std::vector<Cell>& cells) {
@@ -829,6 +941,14 @@ private:
                 shared.push_back(on.evaluate(byU > 0 ? a.box.u.max : a.box.u.min,
                                              byV > 0 ? a.box.v.max : a.box.v.min));
             }
+            for (const Tip& tip : m_tips) {
+                const auto isThere = [&](const Cell& cell) {
+                    const int count =
+                        tip.isAcrossU ? m_cells.alongU(cell.cuts) : m_cells.alongV(cell.cuts);
+                    return (tip.isAcrossU ? cell.i : cell.j) == (tip.isAtMax ? count - 1 : 0);
+                };
+                if (isThere(a) && isThere(b)) shared.push_back(tip.at);
+            }
             isTold = isPlaneBetween(a.net.points(), b.net.points(), shared, m_margin);
         }
         if (isTold) return true;
@@ -843,26 +963,22 @@ private:
 };
 
 /// The same as meetOnlyAt() of two B-splines with the edge along a side of both.
-bool meetOnlyAtSide(const topo::Edge& edge, const FaceDomain& a, const FaceDomain& b,
-                    double margin) {
-    std::optional<Sheet> one = Sheet::of(a, edge);
-    std::optional<Sheet> other = Sheet::of(b, edge);
-    if (!one || !other) return false;
+bool meetOnlyAtSide(Sheet& one, Sheet& other, double margin) {
     // Both are to be at the same place as far along the edge.
     const auto isInStep = [&] {
         constexpr int kPlaces = 4;
         for (int i = 0; i <= kPlaces; ++i) {
             const double along = static_cast<double>(i) / kPlaces;
-            if (one->onEdge(along).distanceTo(other->onEdge(along)) > margin) return false;
+            if (one.onEdge(along).distanceTo(other.onEdge(along)) > margin) return false;
         }
         return true;
     };
     if (!isInStep()) {
-        other->turn();
+        other.turn();
         if (!isInStep()) return false;
     }
-    return meetOnlyAlong(*one, 0, *other, 0, 0, margin) ||
-           meetOnlyThere(*one, one->cells().first().front(), *other, other->cells().first().front(),
+    return meetOnlyAlong(one, 0, other, 0, 0, margin) ||
+           meetOnlyThere(one, one.cells().first().front(), other, other.cells().first().front(),
                          margin);
 }
 
@@ -925,7 +1041,11 @@ bool goesOff(const Flap& flap, const geo::Plane& plane, double margin) {
 bool meetOnlyAt(const std::vector<const topo::Edge*>& edges, const FaceDomain& a,
                 const FaceDomain& b, double margin) {
     if (edges.empty() || edges.size() > 2) return false;
-    if (edges.size() == 1 && meetOnlyAtSide(*edges.front(), a, b, margin)) return true;
+    if (edges.size() == 1) {
+        std::optional<Sheet> one = Sheet::of(a, *edges.front());
+        std::optional<Sheet> other = Sheet::of(b, *edges.front());
+        if (one && other && meetOnlyAtSide(*one, *other, margin)) return true;
+    }
     const auto* flatA = dynamic_cast<const geo::Plane*>(a.face->exactSurface.get());
     const auto* flatB = dynamic_cast<const geo::Plane*>(b.face->exactSurface.get());
     std::vector<EdgeDomain> domains;
@@ -997,7 +1117,41 @@ bool goesOnAlong(const geo::NurbsSurface& strip) {
 }
 
 bool isClearOfItself(const geo::NurbsSurface& surface, double margin) {
+    const std::optional<DomeWall> dome = DomeWall::under(surface);
+    if (dome && DomeWall::areLevel({&*dome}, kLevel * margin)) {
+        return Folding(dome->wall(), margin).isClear();
+    }
     return Folding(surface, margin).isClear();
+}
+
+bool meetOnlyAtTip(const std::vector<const topo::Edge*>& edges, const FaceDomain& a,
+                   const FaceDomain& b, double margin) {
+    const auto* onA = dynamic_cast<const geo::NurbsSurface*>(a.face->exactSurface.get());
+    const auto* onB = dynamic_cast<const geo::NurbsSurface*>(b.face->exactSurface.get());
+    if (onA == nullptr || onB == nullptr || edges.size() > 2) return false;
+    const std::optional<DomeWall> one = DomeWall::under(*onA), other = DomeWall::under(*onB);
+    if (!one || !other || !DomeWall::areLevel({&*one, &*other}, kLevel * margin)) return false;
+    if (edges.empty()) {
+        return areInPartsApart(InParts(partOver(one->wall(), wholeOf(one->wall()))),
+                               InParts(partOver(other->wall(), wholeOf(other->wall()))), {},
+                               margin);
+    }
+    // The walls meet at a side for each of the edges, which goes up all of the dome.
+    std::vector<Sheet> sheetsA, sheetsB;
+    for (const topo::Edge* edge : edges) {
+        std::optional<Sheet> ofA = Sheet::under(*one, a, *edge, edges.size() == 2);
+        std::optional<Sheet> ofB = Sheet::under(*other, b, *edge, edges.size() == 2);
+        if (!ofA || !ofB || !meetOnlyAtSide(*ofA, *ofB, margin)) return false;
+        sheetsA.push_back(std::move(*ofA));
+        sheetsB.push_back(std::move(*ofB));
+    }
+    for (std::size_t i = 0; i < edges.size() && edges.size() == 2; ++i) {
+        // Each half of the one beside the half of the other that is at the other side.
+        if (!areInPartsApart(sheetsA[i].partsOf(0, 0), sheetsB[1 - i].partsOf(0, 0), {}, margin)) {
+            return false;
+        }
+    }
+    return true;
 }
 
 }  // namespace hz::model::exact

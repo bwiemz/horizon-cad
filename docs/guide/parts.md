@@ -30,7 +30,7 @@ it.
 | **Box, Cylinder, Sphere, Cone, Torus** | Their sizes; where they stand (x, y, z) and which way they point. |
 | **Extrude** (**Ctrl+Shift+E**) | The distance, and how far it goes: to the distance, both ways, through all, or up to a face. Which way (out of the sketch or reversed). |
 | **Revolve** (**Ctrl+Shift+R**) | The angle (up to 360°), and the axis: the sketch's vertical (Y) or horizontal (X) axis through its origin. |
-| **Loft...** | Two or more sketches, in order; the solid passes through each. They need not have as many corners: a circle can go to a square. Through three or more, how it goes between them: **Smooth**, in one flowing shape, or **Straight between sections**, with an edge at each. Where the part has a sketch that is no closed outline, the curves it goes **along** (see *A loft along guide curves* below). |
+| **Loft...** | Two or more sketches, in order; the solid passes through each. It may start or end at a point instead, and one sketch will do then (see *A loft to a point* below). They need not have as many corners: a circle can go to a square. Through three or more, how it goes between them: **Smooth**, in one flowing shape, or **Straight between sections**, with an edge at each. Where the part has a sketch that is no closed outline, the curves it goes **along** (see *A loft along guide curves* below). |
 | **Sweep...** | A profile sketch and a path sketch; the profile is carried along the path, square to it, with any holes it has. The path may have lines, arcs and splines, drawn in any order, that join end to end; it may close on itself, as a frame does, or go through the profile, which is then carried both ways from there. One with a gap or a branch is refused, with the place; so is a bend tighter than the profile reaches. |
 | **Hole** | The face and the point (the point is moved onto the face), the type (simple, counterbored or countersunk), how far (to a depth, through all, or up to a face), the diameter and depth, and the drill point's angle (0 for a flat bottom). |
 | **Base Flange** (Sheet Metal) | An open sketch of lines (an L, a U, a Z: lines or an open polyline, end to end), and the sheet's thickness, its inside bend radius, its K-factor (where the neutral axis lies, 0 to 1; 0.44 suits most steel), its width along the sketch's normal, and which side of the lines the material is on. Each corner becomes a bend. The lines are one surface of the sheet: the outside of a bend that turns toward the material. |
@@ -68,6 +68,37 @@ and the coordinates of both.
 Double-click the fillet in the Feature Tree to change any of the radii and
 places. The radius cannot change at a corner where three or more rounded edges
 meet; the fillet then says which edge it is.
+
+### A loft to a point
+
+A loft can come together at a point past its first or its last sketch: a spire, a
+pencil's tip, a nose cone, a cap with a round end. In the Loft form, set
+**Starts** or **Ends** to one of these:
+
+- **At a sharp point**: straight to it, as a cone or a pyramid goes. In a smooth
+  loft through two or more sketches, the sides curve on to the point as they do
+  through a section.
+- **At a rounded point**: round to it, as a dome does. Over a circle, a point as
+  high as the radius makes half a ball. After other sections the sides run into
+  the dome without an edge, if the loft is smooth.
+
+Three sizes then say where the point is:
+
+- **Height** is how far past the sketch it is, the way the loft goes. Below 0 it
+  goes back into the loft, which makes a hollow, like the dimple under a bottle.
+  Through a single sketch, the end is on the side the sketch faces and the start
+  is behind it.
+- **Aside, x** and **y** move it along the sketch's axes from over the middle of
+  the outline. Leave both at 0 to have it over the middle.
+
+To put a point on a loft you already have, or take it off, double-click the loft
+in the Feature Tree. Guide curves, if there are any, have to go through the point
+too, and then they say how the sides come to it.
+
+Shell can hollow a cone, a pyramid and a rounded end. It cannot hollow curved
+sides that come to a sharp point yet: round the point, or make the shell first
+and join the tip to it. Nor can it hollow a dome over an L or a channel, whose
+arms become too thin for a wall on the way up.
 
 ### A loft along guide curves
 

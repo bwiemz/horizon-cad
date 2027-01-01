@@ -57,6 +57,8 @@ constexpr std::size_t kMostShared = 64;
 constexpr double kStraight = 0.35;
 /// A tangent this short, against the length of its cell, has no direction.
 constexpr double kNoTangent = 1e-9;
+/// Nor has a side of a net this short, against how far off the origin its points are.
+constexpr double kNoSide = 1e-12;
 /// A net of more than so many spans one way is looked at itself for how it turns.
 constexpr int kManySpans = 8;
 /// Two normals at an angle under this are parallel: two cells that end just short of where the
@@ -109,6 +111,12 @@ double turnOf(const NurbsSurface& net, bool alongU) {
     const auto at = [&](std::size_t line, std::size_t step) -> const Vec3& {
         return alongU ? pts[step][line] : pts[line][step];
     };
+    // At a pole of a fitted one its points are as far apart as rounding has them, any way round.
+    double farthest = 0.0;
+    for (const std::vector<Vec3>& row : pts) {
+        for (const Vec3& p : row) farthest = std::max(farthest, p.length());
+    }
+    const double none = kNoSide * farthest;
     double most = 0.0;
     for (std::size_t line = 0; line < lines; ++line) {
         Vec3 last[2];
@@ -119,7 +127,7 @@ double turnOf(const NurbsSurface& net, bool alongU) {
                                   line + 1 < lines ? at(line + 1, step) - p : Vec3{}};
             for (int k = 0; k < 2; ++k) {
                 const double length = ways[k].length();
-                if (!(length > 0.0)) continue;
+                if (!(length > none)) continue;
                 const Vec3 way = ways[k] / length;
                 if (last[k].lengthSquared() > 0.0) sum += (way - last[k]).length();
                 last[k] = way;

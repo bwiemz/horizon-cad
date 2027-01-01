@@ -21,6 +21,7 @@ add_executable(hz_fileio_tests
     test_BlendReaders.cpp
     test_StepRounded.cpp
     test_StepBlend.cpp
+    test_StepSwept.cpp
     test_IntersectionCurveConsumers.cpp
     test_StepAssembly.cpp
     test_AssemblyStepExport.cpp

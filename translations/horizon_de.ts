@@ -3827,12 +3827,12 @@ um Ihr Teil aufzubauen.</translation>
     </message>
     <message>
         <location line="+31"/>
-        <location line="+150"/>
+        <location line="+187"/>
         <source>facing %1 at %2</source>
         <translation type="unfinished">Normale %1 bei %2</translation>
     </message>
     <message>
-        <location line="-129"/>
+        <location line="-166"/>
         <source>a curved face of %1 facets, around %2</source>
         <translation type="unfinished">eine gekrümmte Fläche aus %1 Facetten, um %2</translation>
     </message>
@@ -3899,6 +3899,46 @@ um Ihr Teil aufzubauen.</translation>
         <location line="+1"/>
         <source>Between sections</source>
         <translation type="unfinished">Zwischen Querschnitten</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Starts</source>
+        <translation type="unfinished">Beginnt</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Starting point&apos;s height</source>
+        <translation type="unfinished">Höhe des Startpunkts</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Starting point aside, x</source>
+        <translation type="unfinished">Startpunkt versetzt, x</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Starting point aside, y</source>
+        <translation type="unfinished">Startpunkt versetzt, y</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Ends</source>
+        <translation type="unfinished">Endet</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>End point&apos;s height</source>
+        <translation type="unfinished">Höhe des Endpunkts</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>End point aside, x</source>
+        <translation type="unfinished">Endpunkt versetzt, x</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>End point aside, y</source>
+        <translation type="unfinished">Endpunkt versetzt, y</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -4084,6 +4124,21 @@ um Ihr Teil aufzubauen.</translation>
         <location line="+3"/>
         <source>Radius at place %2 on edge %1</source>
         <translation type="unfinished">Radius an Stelle %2 auf Kante %1</translation>
+    </message>
+    <message>
+        <location line="+24"/>
+        <source>How far past the section the point is, the way the loft goes. Below 0 it is back the other way, which makes a hollow</source>
+        <translation type="unfinished">Wie weit der Punkt hinter dem Querschnitt liegt, in Richtung der Ausformung. Unter 0 liegt er in der Gegenrichtung, was eine Mulde ergibt</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>How far along the sketch&apos;s x axis the point is from over the middle of the section&apos;s outline</source>
+        <translation type="unfinished">Wie weit der Punkt entlang der x-Achse der Skizze von der Mitte des Querschnittsumrisses versetzt ist</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>How far along the sketch&apos;s y axis the point is from over the middle of the section&apos;s outline</source>
+        <translation type="unfinished">Wie weit der Punkt entlang der y-Achse der Skizze von der Mitte des Querschnittsumrisses versetzt ist</translation>
     </message>
     <message>
         <location filename="../src/ui/src/MainWindow.cpp" line="-855"/>
@@ -5628,13 +5683,13 @@ um Ihr Teil aufzubauen.</translation>
         <location line="+281"/>
         <location line="+298"/>
         <location line="+938"/>
-        <location line="+606"/>
+        <location line="+627"/>
         <location line="+13"/>
         <source>Ready</source>
         <translation type="unfinished">Bereit</translation>
     </message>
     <message>
-        <location line="-3384"/>
+        <location line="-3405"/>
         <source>Cancel</source>
         <translation type="unfinished">Abbrechen</translation>
     </message>
@@ -5655,12 +5710,12 @@ um Ihr Teil aufzubauen.</translation>
     </message>
     <message>
         <location line="+18"/>
-        <location line="+3019"/>
+        <location line="+3040"/>
         <source>None</source>
         <translation type="unfinished">Keine</translation>
     </message>
     <message>
-        <location line="-3013"/>
+        <location line="-3034"/>
         <source>%1 selected</source>
         <translation>%1 ausgewählt</translation>
     </message>
@@ -6248,7 +6303,7 @@ um Ihr Teil aufzubauen.</translation>
 </translation>
     </message>
     <message>
-        <location line="+364"/>
+        <location line="+385"/>
         <source>y:</source>
         <translation type="unfinished">y:</translation>
     </message>
@@ -6258,7 +6313,7 @@ um Ihr Teil aufzubauen.</translation>
         <translation type="unfinished">z:</translation>
     </message>
     <message>
-        <location line="-742"/>
+        <location line="-763"/>
         <source>An assembly has no sketches: sketch in a part</source>
         <translation type="unfinished">Eine Baugruppe hat keine Skizzen: skizzieren Sie in einem Teil</translation>
     </message>
@@ -6650,7 +6705,7 @@ Masse: %1 g</translation>
         <translation type="unfinished">%1 bearbeiten</translation>
     </message>
     <message>
-        <location line="+113"/>
+        <location line="+134"/>
         <source>+X</source>
         <translation type="unfinished">+X</translation>
     </message>
@@ -6731,7 +6786,7 @@ Masse: %1 g</translation>
         <translation type="unfinished">Neuaufbau abgebrochen: das Modell ist wie vor der letzten Änderung.</translation>
     </message>
     <message>
-        <location line="-3400"/>
+        <location line="-3421"/>
         <source>0 selected</source>
         <translation>0 ausgewählt</translation>
     </message>
@@ -6800,20 +6855,20 @@ Masse: %1 g</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+276"/>
+        <location line="+328"/>
         <location line="+13"/>
         <source>y:</source>
         <translation type="unfinished">y:</translation>
     </message>
     <message>
-        <location line="-288"/>
-        <location line="+276"/>
+        <location line="-340"/>
+        <location line="+328"/>
         <location line="+13"/>
         <source>z:</source>
         <translation type="unfinished">z:</translation>
     </message>
     <message>
-        <location line="-287"/>
+        <location line="-339"/>
         <source>Standing along:</source>
         <translation type="unfinished">Ausgerichtet entlang:</translation>
     </message>
@@ -6845,12 +6900,12 @@ Masse: %1 g</translation>
     <message>
         <location line="+0"/>
         <location line="+7"/>
-        <location line="+483"/>
+        <location line="+535"/>
         <source>Radius:</source>
         <translation type="unfinished">Radius:</translation>
     </message>
     <message>
-        <location line="-490"/>
+        <location line="-542"/>
         <location line="+17"/>
         <source>Height:</source>
         <translation type="unfinished">Höhe:</translation>
@@ -6896,23 +6951,18 @@ Masse: %1 g</translation>
         <translation type="unfinished">Profil %1</translation>
     </message>
     <message>
-        <location line="+19"/>
+        <location line="+57"/>
         <source>on the plane through %1</source>
         <translation type="unfinished">auf der Ebene durch %1</translation>
     </message>
     <message>
-        <location line="+6"/>
-        <source>A loft joins two or more sketches: make them first</source>
-        <translation type="unfinished">Eine Ausformung verbindet zwei oder mehr Skizzen: erstellen Sie diese zuerst</translation>
-    </message>
-    <message>
-        <location line="+3"/>
-        <location line="+42"/>
+        <location line="+10"/>
+        <location line="+55"/>
         <source>Loft</source>
         <translation type="unfinished">Ausformung</translation>
     </message>
     <message>
-        <location line="-41"/>
+        <location line="-54"/>
         <source>Sections, in order:</source>
         <translation type="unfinished">Querschnitte, in Reihenfolge:</translation>
     </message>
@@ -6927,7 +6977,7 @@ Masse: %1 g</translation>
         <translation type="unfinished">Skizzen mit Kurven, denen die Seiten folgen: jede berührt den Umriss jedes Querschnitts, vom ersten bis zum letzten</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="+8"/>
         <source>Between sections:</source>
         <translation type="unfinished">Zwischen Querschnitten:</translation>
     </message>
@@ -6942,9 +6992,34 @@ Masse: %1 g</translation>
         <translation type="unfinished">Gerade zwischen Querschnitten</translation>
     </message>
     <message>
-        <location line="+9"/>
-        <source>Loft not added: choose two sections or more</source>
-        <translation type="unfinished">Ausformung nicht hinzugefügt: wählen Sie zwei oder mehr Querschnitte</translation>
+        <location line="-18"/>
+        <source>A loft joins two or more sketches, or one and a point: make them first</source>
+        <translation type="unfinished">Eine Ausformung verbindet zwei oder mehr Skizzen, oder eine Skizze und einen Punkt: erstellen Sie diese zuerst</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>At a sharp point</source>
+        <translation type="unfinished">An einem spitzen Punkt</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>At a rounded point</source>
+        <translation type="unfinished">An einem abgerundeten Punkt</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>At the first section</source>
+        <translation type="unfinished">Am ersten Querschnitt</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>At the last section</source>
+        <translation type="unfinished">Am letzten Querschnitt</translation>
+    </message>
+    <message>
+        <location line="+24"/>
+        <source>Loft not added: choose two sections or more, or one and a point it goes to</source>
+        <translation type="unfinished">Ausformung nicht hinzugefügt: wählen Sie zwei oder mehr Querschnitte, oder einen und einen Punkt, zu dem sie führt</translation>
     </message>
     <message>
         <location line="+11"/>
@@ -6952,7 +7027,7 @@ Masse: %1 g</translation>
         <translation type="unfinished">Ausformung nicht hinzugefügt: %1 ist als Querschnitt und als Leitkurve gewählt</translation>
     </message>
     <message>
-        <location line="+24"/>
+        <location line="+23"/>
         <source>A sweep takes a profile sketch along a path sketch: make them first</source>
         <translation type="unfinished">Eine Austragung führt eine Profilskizze entlang einer Pfadskizze: erstellen Sie diese zuerst</translation>
     </message>
@@ -7521,6 +7596,16 @@ Masse: %1 g</translation>
         <location line="+34"/>
         <source>%1: &quot;%2&quot; cannot take that value</source>
         <translation type="unfinished">%1: &quot;%2&quot; kann diesen Wert nicht annehmen</translation>
+    </message>
+    <message>
+        <location filename="../src/ui/src/ModelPicks.cpp" line="-28"/>
+        <source>Left</source>
+        <translation type="unfinished">Links</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Right</source>
+        <translation type="unfinished">Rechts</translation>
     </message>
 </context>
 <context>

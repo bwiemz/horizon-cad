@@ -356,11 +356,7 @@ math::Vec3 NurbsSurface::normal(double u, double v) const {
     // The unit normal at (uu, vv), unless the surface comes to a point there
     // (a pole, an apex): its tangents vanish or lie along each other, measured
     // against the longer, so a small surface is judged as a large one.
-    const auto unitAt = [this](double uu, double vv, math::Vec3& n) {
-        // Both tangents from one evaluation: derivativeU and derivativeV each made the whole of it.
-        const SurfacePoint at = evaluateWithDerivatives(uu, vv);
-        const math::Vec3& du = at.du;
-        const math::Vec3& dv = at.dv;
+    const auto unitOf = [](const math::Vec3& du, const math::Vec3& dv, math::Vec3& n) {
         const math::Vec3 cross = du.cross(dv);
         const double len = cross.length();
         const double scale = std::max(du.length(), dv.length());
@@ -368,15 +364,28 @@ math::Vec3 NurbsSurface::normal(double u, double v) const {
         n = cross * (1.0 / len);
         return true;
     };
+    const auto unitAt = [&](double uu, double vv, math::Vec3& n) {
+        // Both tangents from one evaluation: derivativeU and derivativeV each made the whole of it.
+        const SurfacePoint at = evaluateWithDerivatives(uu, vv);
+        return unitOf(at.du, at.dv, n);
+    };
     math::Vec3 n;
     if (unitAt(u, v, n)) return n;
-    // Where it comes to a point, its normal is the one it comes to: the
-    // normal a step into the surface (a fixed +Z was the wrong way at a south
-    // pole, and anywhere at a turned one).
-    const double su = 1e-6 * (uMax() - uMin());
-    const double sv = 1e-6 * (vMax() - vMin());
-    const double uIn = u > 0.5 * (uMin() + uMax()) ? u - su : u + su;
-    const double vIn = v > 0.5 * (vMin() + vMax()) ? v - sv : v + sv;
+    // Where it comes to a point, its normal is the one it comes to (a fixed +Z was the wrong way at
+    // a south pole, and anywhere at a turned one). The tangent that vanishes there is, a step into
+    // the surface, that step times its derivative.
+    const double uSense = u > 0.5 * (uMin() + uMax()) ? -1.0 : 1.0;
+    const double vSense = v > 0.5 * (vMin() + vMax()) ? -1.0 : 1.0;
+    const SurfaceDerivatives at = derivatives(u, v);
+    const double uLong = at.du.length() * (uMax() - uMin());
+    const double vLong = at.dv.length() * (vMax() - vMin());
+    const bool isAtVEnd = v <= vMin() || v >= vMax();
+    const bool isAtUEnd = u <= uMin() || u >= uMax();
+    if (isAtVEnd && uLong <= 1e-9 * vLong && unitOf(at.duv * vSense, at.dv, n)) return n;
+    if (isAtUEnd && vLong <= 1e-9 * uLong && unitOf(at.du, at.duv * uSense, n)) return n;
+    // Else the normal a step into it.
+    const double uIn = u + uSense * 1e-6 * (uMax() - uMin());
+    const double vIn = v + vSense * 1e-6 * (vMax() - vMin());
     if (unitAt(u, vIn, n) || unitAt(uIn, v, n) || unitAt(uIn, vIn, n)) return n;
     return math::Vec3::UnitZ;  // nothing near it is a surface either
 }

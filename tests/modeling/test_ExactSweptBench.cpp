@@ -5,7 +5,7 @@
 //
 // Each prints the median beside the plan's budget and fails past it. The numbers are in
 // docs/superpowers/plans/2026-12-28-exact-kernel-stage7-one-kernel.md, and those of lofts along
-// guides in docs/superpowers/specs/2026-11-24-exact-kernel-design.md.
+// guides and to points in docs/superpowers/specs/2026-11-24-exact-kernel-design.md.
 
 #include <gtest/gtest.h>
 
@@ -18,6 +18,7 @@
 
 #include "BenchTimes.h"
 #include "ExactGuideCases.h"
+#include "ExactPointCases.h"
 #include "ExactSweepCases.h"
 #include "ExactSweptCases.h"
 #include "ExactSweptParts.h"
@@ -81,6 +82,18 @@ TEST(ExactSweptBench, DISABLED_ALoftAlongGuides) {
             31);
         const bool isSpline = each.name.find("splines") != std::string::npos;
         expectWithin(each.name, took, isSpline ? 60 : 15);
+    }
+}
+
+TEST(ExactSweptBench, DISABLED_ALoftToAPoint) {
+    for (const PointedCase& each : pointedLofts()) {
+        const double took = milliseconds(
+            [&] {
+                ASSERT_TRUE(hz::model::exact::loft(each.sections, each.ends, each.guides,
+                                                   each.between, "loft"));
+            },
+            31);
+        expectWithin(each.name, took, 20);
     }
 }
 

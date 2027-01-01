@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstddef>
 #include <functional>
+#include <map>
 #include <memory>
 #include <ostream>
 #include <random>
@@ -46,16 +47,17 @@ using hz::model::exact::Course;
 using hz::model::exact::RefaceResult;
 using SolidPtr = std::unique_ptr<topo::Solid>;
 
-/// The flat ends of @p part: the top one alone, or both.
+/// The flat ends of @p part: the top one alone, or both; the bottom one where it ends at a point.
 std::vector<topo::TopologyID> endsOf(const topo::Solid& part, bool isBoth) {
-    std::vector<topo::TopologyID> ends;
-    for (const topo::Face& face : part.faces()) {
-        const std::string tag = face.topoId.tag();
-        if (tag.find(isBoth ? "/cap_" : "/cap_top") != std::string::npos) {
-            ends.push_back(face.topoId);
+    const auto named = [&](const char* name) {
+        std::vector<topo::TopologyID> ends;
+        for (const topo::Face& face : part.faces()) {
+            if (face.topoId.tag().find(name) != std::string::npos) ends.push_back(face.topoId);
         }
-    }
-    return ends;
+        return ends;
+    };
+    std::vector<topo::TopologyID> ends = named(isBoth ? "/cap_" : "/cap_top");
+    return ends.empty() ? named("/cap_bottom") : ends;
 }
 
 /// Hollows @p part with a wall of @p wall and the ends @p open open, and looks at it at @p looks
@@ -81,6 +83,23 @@ void expectHollowed(const topo::Solid& part, double wall, std::vector<topo::Topo
 
 // ---- The catalogue
 
+/// A curved side to a sharp point: what is within its wall ends in an edge that crosses itself.
+const std::string kSharp = "cannot be made: it comes to a sharp point";
+/// A dome over an outline that turns inwards: its arms are as thin as you like by the tip.
+const std::string kThin = "the wall is too thick for this part";
+
+/// Those that cannot be hollowed, and what is said of them.
+const std::map<std::string, std::string> kSolid = {
+    {"two bars side by side", "of several bodies"},
+    {"a cone that leans", kSharp},
+    {"a tip over a rounded plate", kSharp},
+    {"a smooth nose", kSharp},
+    {"a nose along one arc", kSharp},
+    {"a nose between three arcs", kSharp},
+    {"a dome over an angle", kThin},
+    {"a dome over a channel", kThin},
+};
+
 void expectPartHollowed(const SweptPart& one, double size, bool isBoth, int looks) {
     SCOPED_TRACE(one.name + ", size " + std::to_string(size));
     std::string why;
@@ -88,13 +107,14 @@ void expectPartHollowed(const SweptPart& one, double size, bool isBoth, int look
     ASSERT_NE(part, nullptr) << why;
     std::vector<topo::TopologyID> open = endsOf(*part, isBoth);
     if (open.empty()) return;  // it goes all the way round
-    if (one.name != "two bars side by side") {
+    const auto solid = kSolid.find(one.name);
+    if (solid == kSolid.end()) {
         expectHollowed(*part, 0.2 * size, std::move(open), looks);
         return;
     }
     const RefaceResult result = AskedShell{0.2 * size, std::move(open)}.of(*part);
     EXPECT_NE(result.outcome, BooleanOutcome::Made);
-    EXPECT_NE(result.reason.find("of several bodies"), std::string::npos) << result.reason;
+    EXPECT_NE(result.reason.find(solid->second), std::string::npos) << result.reason;
 }
 
 class ExactSweptShell : public ::testing::TestWithParam<std::size_t> {};
@@ -243,6 +263,21 @@ TEST_P(ExactSweptShellOnce, IsMade) {
     }
     ASSERT_NE(part, nullptr) << why;
     expectHollowed(*part, one.wall, endsOf(*part, one.isBoth), 12);
+}
+
+TEST(ExactSweptShellTest, RoundingDoesNotDecideWhetherAnEdgeIsFound) {
+    // By one corner of this one two parts of a crossing end: the edge, and what goes off the other
+    // way. Which the corner is nearer to changes with the last digit of the wall.
+    const SweepCase drawn = randomSweep(197);
+    std::string why;
+    const SolidPtr part =
+        hz::model::exact::sweep(drawn.profile(), drawn.plane, drawn.path(), "b", &why);
+    ASSERT_NE(part, nullptr) << why;
+    const std::vector<topo::TopologyID> ends = endsOf(*part, true);
+    for (int i = -3; i <= 3; ++i) {
+        const auto result = hz::model::exact::shell(*part, 0.083 * (1.0 + i * 1e-14), ends, "s");
+        EXPECT_EQ(result.outcome, BooleanOutcome::Made) << i << ": " << result.reason;
+    }
 }
 
 INSTANTIATE_TEST_SUITE_P(

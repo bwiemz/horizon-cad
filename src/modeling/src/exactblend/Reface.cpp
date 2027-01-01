@@ -910,6 +910,10 @@ private:
             m_corners[c] = corner.was;
             return {};
         }
+        if (const std::optional<Vec3> top = topOf(corner, faces)) {
+            m_corners[c] = *top;
+            return {};
+        }
         std::string problem;
         std::optional<Vec3> found = placeOf(corner, faces, edges, problem);
         if (!found && !m_told.empty()) {
@@ -922,6 +926,22 @@ private:
             return {};
         }
         return comeApart(static_cast<int>(c)) ? "" : problem;
+    }
+
+    /// Where @p corner goes if all of @p faces look one way there and are moved as far along it, as
+    /// those of a dome at its top are: what they are then touches there, and tells nothing itself.
+    std::optional<Vec3> topOf(const Net::Corner& corner, const std::vector<int>& faces) const {
+        std::optional<Vec3> by;
+        for (const int f : faces) {
+            const auto known = corner.on.find(f);
+            const topo::Face* was = m_net.faces[at(f)].was;
+            const std::optional<double> far = face(f).by;
+            if (!far || was == nullptr || known == corner.on.end()) return std::nullopt;
+            const Vec3 own = was->exactSurface->normal(known->second.x, known->second.y) * *far;
+            if (!by) by = own;
+            if (!(by->distanceTo(own) <= kSmooth * std::abs(*far))) return std::nullopt;
+        }
+        return by ? std::optional<Vec3>(corner.was + *by) : std::nullopt;
     }
 
     /// Whether all of @p faces go through where @p corner was.
@@ -1732,28 +1752,33 @@ private:
                                         }),
                          places.end());
         }
-        // The branches it is on, in order: one it is on stays it as long as that can be.
+        // The branches it is on, in order: each the one that it is on for the most of them from
+        // there on. At a corner it may be as near to one that goes off the other way.
         std::vector<std::size_t> on;
         std::vector<Vec3> all;
         if (!isFree) all.push_back(start);
         all.insert(all.end(), places.begin(), places.end());
         if (!isFree) all.push_back(end);
-        for (const Vec3& p : all) {
-            double t = 0.0;
-            if (!on.empty() && off(on.back(), p, t) <= close) continue;
-            double least = close;
+        for (std::size_t i = 0; i < all.size();) {
+            std::size_t most = 0;
+            double least = 1e300;
             std::optional<std::size_t> best;
             for (std::size_t b = 0; b < branches.size(); ++b) {
-                const double apart = off(b, p, t);
-                if (apart <= least) {
-                    least = apart;
-                    best = b;
-                }
+                double t = 0.0;
+                const double apart = off(b, all[i], t);
+                if (!(apart <= close)) continue;
+                std::size_t count = 1;
+                while (i + count < all.size() && off(b, all[i + count], t) <= close) ++count;
+                if (count < most || (count == most && !(apart < least))) continue;
+                most = count;
+                least = apart;
+                best = b;
             }
             if (!best || branches[*best].curve->kind() != geo::CurveKind::Intersection) {
                 return std::nullopt;
             }
             on.push_back(*best);
+            i += most;
         }
         if (isFree && on.size() > 2 && on.front() == on.back()) on.pop_back();
         if (on.size() < 2) return std::nullopt;

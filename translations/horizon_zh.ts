@@ -3805,12 +3805,12 @@ begin building your part.</source>
     </message>
     <message>
         <location line="+31"/>
-        <location line="+150"/>
+        <location line="+187"/>
         <source>facing %1 at %2</source>
         <translation type="unfinished">位于 %2，朝向 %1</translation>
     </message>
     <message>
-        <location line="-129"/>
+        <location line="-166"/>
         <source>a curved face of %1 facets, around %2</source>
         <translation type="unfinished">由 %1 个小平面组成的曲面，位于 %2 附近</translation>
     </message>
@@ -3877,6 +3877,46 @@ begin building your part.</source>
         <location line="+1"/>
         <source>Between sections</source>
         <translation type="unfinished">截面之间</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Starts</source>
+        <translation type="unfinished">起始</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Starting point&apos;s height</source>
+        <translation type="unfinished">起始点高度</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Starting point aside, x</source>
+        <translation type="unfinished">起始点偏移，x</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Starting point aside, y</source>
+        <translation type="unfinished">起始点偏移，y</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Ends</source>
+        <translation type="unfinished">结束</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>End point&apos;s height</source>
+        <translation type="unfinished">结束点高度</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>End point aside, x</source>
+        <translation type="unfinished">结束点偏移，x</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>End point aside, y</source>
+        <translation type="unfinished">结束点偏移，y</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -4062,6 +4102,21 @@ begin building your part.</source>
         <location line="+3"/>
         <source>Radius at place %2 on edge %1</source>
         <translation type="unfinished">边 %1 上位置 %2 处的半径</translation>
+    </message>
+    <message>
+        <location line="+24"/>
+        <source>How far past the section the point is, the way the loft goes. Below 0 it is back the other way, which makes a hollow</source>
+        <translation type="unfinished">点沿放样方向超出截面的距离。小于 0 时在相反方向，形成凹陷</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>How far along the sketch&apos;s x axis the point is from over the middle of the section&apos;s outline</source>
+        <translation type="unfinished">点沿草图 x 轴偏离截面轮廓中心正上方的距离</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>How far along the sketch&apos;s y axis the point is from over the middle of the section&apos;s outline</source>
+        <translation type="unfinished">点沿草图 y 轴偏离截面轮廓中心正上方的距离</translation>
     </message>
     <message>
         <location filename="../src/ui/src/MainWindow.cpp" line="-855"/>
@@ -5605,13 +5660,13 @@ begin building your part.</source>
         <location line="+281"/>
         <location line="+298"/>
         <location line="+938"/>
-        <location line="+606"/>
+        <location line="+627"/>
         <location line="+13"/>
         <source>Ready</source>
         <translation type="unfinished">就绪</translation>
     </message>
     <message>
-        <location line="-3384"/>
+        <location line="-3405"/>
         <source>Cancel</source>
         <translation type="unfinished">取消</translation>
     </message>
@@ -5632,12 +5687,12 @@ begin building your part.</source>
     </message>
     <message>
         <location line="+18"/>
-        <location line="+3019"/>
+        <location line="+3040"/>
         <source>None</source>
         <translation type="unfinished">无</translation>
     </message>
     <message>
-        <location line="-3013"/>
+        <location line="-3034"/>
         <source>%1 selected</source>
         <translation>已选择 %1 个</translation>
     </message>
@@ -6223,7 +6278,7 @@ begin building your part.</source>
 </translation>
     </message>
     <message>
-        <location line="+364"/>
+        <location line="+385"/>
         <source>y:</source>
         <translation type="unfinished">y:</translation>
     </message>
@@ -6233,7 +6288,7 @@ begin building your part.</source>
         <translation type="unfinished">z:</translation>
     </message>
     <message>
-        <location line="-742"/>
+        <location line="-763"/>
         <source>An assembly has no sketches: sketch in a part</source>
         <translation type="unfinished">装配体中没有草图：请在零件中绘制草图</translation>
     </message>
@@ -6622,7 +6677,7 @@ Mass: %1 g</source>
         <translation type="unfinished">编辑 %1</translation>
     </message>
     <message>
-        <location line="+113"/>
+        <location line="+134"/>
         <source>+X</source>
         <translation type="unfinished">+X</translation>
     </message>
@@ -6703,7 +6758,7 @@ Mass: %1 g</source>
         <translation type="unfinished">已取消重建：模型保持上次更改之前的状态。</translation>
     </message>
     <message>
-        <location line="-3400"/>
+        <location line="-3421"/>
         <source>0 selected</source>
         <translation>已选择 0 个</translation>
     </message>
@@ -6772,20 +6827,20 @@ Mass: %1 g</source>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+276"/>
+        <location line="+328"/>
         <location line="+13"/>
         <source>y:</source>
         <translation type="unfinished">y:</translation>
     </message>
     <message>
-        <location line="-288"/>
-        <location line="+276"/>
+        <location line="-340"/>
+        <location line="+328"/>
         <location line="+13"/>
         <source>z:</source>
         <translation type="unfinished">z:</translation>
     </message>
     <message>
-        <location line="-287"/>
+        <location line="-339"/>
         <source>Standing along:</source>
         <translation type="unfinished">竖立方向:</translation>
     </message>
@@ -6817,12 +6872,12 @@ Mass: %1 g</source>
     <message>
         <location line="+0"/>
         <location line="+7"/>
-        <location line="+483"/>
+        <location line="+535"/>
         <source>Radius:</source>
         <translation type="unfinished">半径:</translation>
     </message>
     <message>
-        <location line="-490"/>
+        <location line="-542"/>
         <location line="+17"/>
         <source>Height:</source>
         <translation type="unfinished">高度:</translation>
@@ -6868,23 +6923,18 @@ Mass: %1 g</source>
         <translation type="unfinished">轮廓 %1</translation>
     </message>
     <message>
-        <location line="+19"/>
+        <location line="+57"/>
         <source>on the plane through %1</source>
         <translation type="unfinished">在经过 %1 的平面上</translation>
     </message>
     <message>
-        <location line="+6"/>
-        <source>A loft joins two or more sketches: make them first</source>
-        <translation type="unfinished">放样需要连接两个或更多草图：请先创建草图</translation>
-    </message>
-    <message>
-        <location line="+3"/>
-        <location line="+42"/>
+        <location line="+10"/>
+        <location line="+55"/>
         <source>Loft</source>
         <translation type="unfinished">放样</translation>
     </message>
     <message>
-        <location line="-41"/>
+        <location line="-54"/>
         <source>Sections, in order:</source>
         <translation type="unfinished">截面（按顺序）:</translation>
     </message>
@@ -6899,7 +6949,7 @@ Mass: %1 g</source>
         <translation type="unfinished">供侧面跟随的曲线草图：每条曲线从第一个截面到最后一个截面都与每个截面的轮廓接触</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="+8"/>
         <source>Between sections:</source>
         <translation type="unfinished">截面之间:</translation>
     </message>
@@ -6914,9 +6964,34 @@ Mass: %1 g</source>
         <translation type="unfinished">截面之间为直线</translation>
     </message>
     <message>
-        <location line="+9"/>
-        <source>Loft not added: choose two sections or more</source>
-        <translation type="unfinished">未添加放样：请选择两个或更多截面</translation>
+        <location line="-18"/>
+        <source>A loft joins two or more sketches, or one and a point: make them first</source>
+        <translation type="unfinished">放样连接两个或更多草图，或一个草图和一个点：请先创建草图</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>At a sharp point</source>
+        <translation type="unfinished">在尖点</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>At a rounded point</source>
+        <translation type="unfinished">在圆滑点</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>At the first section</source>
+        <translation type="unfinished">在第一个截面</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>At the last section</source>
+        <translation type="unfinished">在最后一个截面</translation>
+    </message>
+    <message>
+        <location line="+24"/>
+        <source>Loft not added: choose two sections or more, or one and a point it goes to</source>
+        <translation type="unfinished">未添加放样：请选择两个或更多截面，或一个截面和一个放样到达的点</translation>
     </message>
     <message>
         <location line="+11"/>
@@ -6924,7 +6999,7 @@ Mass: %1 g</source>
         <translation type="unfinished">未添加放样：%1 同时被选为截面和引导线</translation>
     </message>
     <message>
-        <location line="+24"/>
+        <location line="+23"/>
         <source>A sweep takes a profile sketch along a path sketch: make them first</source>
         <translation type="unfinished">扫描需要让轮廓草图沿路径草图扫过：请先创建这些草图</translation>
     </message>
@@ -7493,6 +7568,16 @@ Mass: %1 g</source>
         <location line="+34"/>
         <source>%1: &quot;%2&quot; cannot take that value</source>
         <translation type="unfinished">%1：&quot;%2&quot; 不能取该值</translation>
+    </message>
+    <message>
+        <location filename="../src/ui/src/ModelPicks.cpp" line="-28"/>
+        <source>Left</source>
+        <translation type="unfinished">左</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Right</source>
+        <translation type="unfinished">右</translation>
     </message>
 </context>
 <context>

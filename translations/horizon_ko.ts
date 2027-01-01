@@ -3805,12 +3805,12 @@ begin building your part.</source>
     </message>
     <message>
         <location line="+31"/>
-        <location line="+150"/>
+        <location line="+187"/>
         <source>facing %1 at %2</source>
         <translation type="unfinished">%2 위치, %1 방향</translation>
     </message>
     <message>
-        <location line="-129"/>
+        <location line="-166"/>
         <source>a curved face of %1 facets, around %2</source>
         <translation type="unfinished">%2 주변, 패싯 %1개의 곡면</translation>
     </message>
@@ -3877,6 +3877,46 @@ begin building your part.</source>
         <location line="+1"/>
         <source>Between sections</source>
         <translation type="unfinished">단면 사이</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Starts</source>
+        <translation type="unfinished">시작</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Starting point&apos;s height</source>
+        <translation type="unfinished">시작점 높이</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Starting point aside, x</source>
+        <translation type="unfinished">시작점 이동, x</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Starting point aside, y</source>
+        <translation type="unfinished">시작점 이동, y</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Ends</source>
+        <translation type="unfinished">끝</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>End point&apos;s height</source>
+        <translation type="unfinished">끝점 높이</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>End point aside, x</source>
+        <translation type="unfinished">끝점 이동, x</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>End point aside, y</source>
+        <translation type="unfinished">끝점 이동, y</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -4062,6 +4102,21 @@ begin building your part.</source>
         <location line="+3"/>
         <source>Radius at place %2 on edge %1</source>
         <translation type="unfinished">모서리 %1의 위치 %2의 반지름</translation>
+    </message>
+    <message>
+        <location line="+24"/>
+        <source>How far past the section the point is, the way the loft goes. Below 0 it is back the other way, which makes a hollow</source>
+        <translation type="unfinished">로프트가 진행하는 방향으로 점이 단면에서 얼마나 떨어져 있는지입니다. 0보다 작으면 반대 방향이 되어 오목하게 들어갑니다</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>How far along the sketch&apos;s x axis the point is from over the middle of the section&apos;s outline</source>
+        <translation type="unfinished">단면 윤곽의 가운데 위에서 스케치의 x축을 따라 점이 얼마나 떨어져 있는지입니다</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>How far along the sketch&apos;s y axis the point is from over the middle of the section&apos;s outline</source>
+        <translation type="unfinished">단면 윤곽의 가운데 위에서 스케치의 y축을 따라 점이 얼마나 떨어져 있는지입니다</translation>
     </message>
     <message>
         <location filename="../src/ui/src/MainWindow.cpp" line="-855"/>
@@ -5605,13 +5660,13 @@ begin building your part.</source>
         <location line="+281"/>
         <location line="+298"/>
         <location line="+938"/>
-        <location line="+606"/>
+        <location line="+627"/>
         <location line="+13"/>
         <source>Ready</source>
         <translation type="unfinished">준비</translation>
     </message>
     <message>
-        <location line="-3384"/>
+        <location line="-3405"/>
         <source>Cancel</source>
         <translation type="unfinished">취소</translation>
     </message>
@@ -5632,12 +5687,12 @@ begin building your part.</source>
     </message>
     <message>
         <location line="+18"/>
-        <location line="+3019"/>
+        <location line="+3040"/>
         <source>None</source>
         <translation type="unfinished">없음</translation>
     </message>
     <message>
-        <location line="-3013"/>
+        <location line="-3034"/>
         <source>%1 selected</source>
         <translation>%1개 선택됨</translation>
     </message>
@@ -6223,7 +6278,7 @@ begin building your part.</source>
 </translation>
     </message>
     <message>
-        <location line="+364"/>
+        <location line="+385"/>
         <source>y:</source>
         <translation type="unfinished">y:</translation>
     </message>
@@ -6233,7 +6288,7 @@ begin building your part.</source>
         <translation type="unfinished">z:</translation>
     </message>
     <message>
-        <location line="-742"/>
+        <location line="-763"/>
         <source>An assembly has no sketches: sketch in a part</source>
         <translation type="unfinished">어셈블리에는 스케치가 없습니다: 부품에서 스케치하십시오</translation>
     </message>
@@ -6622,7 +6677,7 @@ Mass: %1 g</source>
         <translation type="unfinished">%1 편집</translation>
     </message>
     <message>
-        <location line="+113"/>
+        <location line="+134"/>
         <source>+X</source>
         <translation type="unfinished">+X</translation>
     </message>
@@ -6703,7 +6758,7 @@ Mass: %1 g</source>
         <translation type="unfinished">다시 빌드가 취소되었습니다: 모델은 마지막 변경 전 상태입니다.</translation>
     </message>
     <message>
-        <location line="-3400"/>
+        <location line="-3421"/>
         <source>0 selected</source>
         <translation>0개 선택됨</translation>
     </message>
@@ -6772,20 +6827,20 @@ Mass: %1 g</source>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+276"/>
+        <location line="+328"/>
         <location line="+13"/>
         <source>y:</source>
         <translation type="unfinished">y:</translation>
     </message>
     <message>
-        <location line="-288"/>
-        <location line="+276"/>
+        <location line="-340"/>
+        <location line="+328"/>
         <location line="+13"/>
         <source>z:</source>
         <translation type="unfinished">z:</translation>
     </message>
     <message>
-        <location line="-287"/>
+        <location line="-339"/>
         <source>Standing along:</source>
         <translation type="unfinished">세우는 방향:</translation>
     </message>
@@ -6817,12 +6872,12 @@ Mass: %1 g</source>
     <message>
         <location line="+0"/>
         <location line="+7"/>
-        <location line="+483"/>
+        <location line="+535"/>
         <source>Radius:</source>
         <translation type="unfinished">반지름:</translation>
     </message>
     <message>
-        <location line="-490"/>
+        <location line="-542"/>
         <location line="+17"/>
         <source>Height:</source>
         <translation type="unfinished">높이:</translation>
@@ -6868,23 +6923,18 @@ Mass: %1 g</source>
         <translation type="unfinished">프로파일 %1</translation>
     </message>
     <message>
-        <location line="+19"/>
+        <location line="+57"/>
         <source>on the plane through %1</source>
         <translation type="unfinished">%1을(를) 지나는 평면 위</translation>
     </message>
     <message>
-        <location line="+6"/>
-        <source>A loft joins two or more sketches: make them first</source>
-        <translation type="unfinished">로프트는 두 개 이상의 스케치를 연결합니다: 먼저 스케치를 만드십시오</translation>
-    </message>
-    <message>
-        <location line="+3"/>
-        <location line="+42"/>
+        <location line="+10"/>
+        <location line="+55"/>
         <source>Loft</source>
         <translation type="unfinished">로프트</translation>
     </message>
     <message>
-        <location line="-41"/>
+        <location line="-54"/>
         <source>Sections, in order:</source>
         <translation type="unfinished">단면 (순서대로):</translation>
     </message>
@@ -6899,7 +6949,7 @@ Mass: %1 g</source>
         <translation type="unfinished">측면이 따라갈 곡선의 스케치: 각 곡선은 첫 단면부터 마지막 단면까지 모든 단면의 윤곽에 닿습니다</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="+8"/>
         <source>Between sections:</source>
         <translation type="unfinished">단면 사이:</translation>
     </message>
@@ -6914,9 +6964,34 @@ Mass: %1 g</source>
         <translation type="unfinished">단면 사이를 직선으로</translation>
     </message>
     <message>
-        <location line="+9"/>
-        <source>Loft not added: choose two sections or more</source>
-        <translation type="unfinished">로프트를 추가하지 않았습니다: 단면을 두 개 이상 선택하십시오</translation>
+        <location line="-18"/>
+        <source>A loft joins two or more sketches, or one and a point: make them first</source>
+        <translation type="unfinished">로프트는 두 개 이상의 스케치, 또는 스케치 하나와 점을 연결합니다: 먼저 스케치를 만드십시오</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>At a sharp point</source>
+        <translation type="unfinished">뾰족한 점에서</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>At a rounded point</source>
+        <translation type="unfinished">둥근 점에서</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>At the first section</source>
+        <translation type="unfinished">첫 단면에서</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>At the last section</source>
+        <translation type="unfinished">마지막 단면에서</translation>
+    </message>
+    <message>
+        <location line="+24"/>
+        <source>Loft not added: choose two sections or more, or one and a point it goes to</source>
+        <translation type="unfinished">로프트를 추가하지 않았습니다: 단면을 두 개 이상, 또는 단면 하나와 이어질 점을 선택하십시오</translation>
     </message>
     <message>
         <location line="+11"/>
@@ -6924,7 +6999,7 @@ Mass: %1 g</source>
         <translation type="unfinished">로프트를 추가하지 않았습니다: %1이(가) 단면과 안내 곡선으로 모두 선택되었습니다</translation>
     </message>
     <message>
-        <location line="+24"/>
+        <location line="+23"/>
         <source>A sweep takes a profile sketch along a path sketch: make them first</source>
         <translation type="unfinished">스윕은 프로파일 스케치를 경로 스케치를 따라 이동합니다: 먼저 스케치를 만드십시오</translation>
     </message>
@@ -7493,6 +7568,16 @@ Mass: %1 g</source>
         <location line="+34"/>
         <source>%1: &quot;%2&quot; cannot take that value</source>
         <translation type="unfinished">%1: &quot;%2&quot;에 그 값을 지정할 수 없습니다</translation>
+    </message>
+    <message>
+        <location filename="../src/ui/src/ModelPicks.cpp" line="-28"/>
+        <source>Left</source>
+        <translation type="unfinished">왼쪽</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Right</source>
+        <translation type="unfinished">오른쪽</translation>
     </message>
 </context>
 <context>

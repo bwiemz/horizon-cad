@@ -28,10 +28,6 @@ std::string number(double value) {
     return out.str();
 }
 
-std::string numbered(std::size_t section) {
-    return "section " + std::to_string(section + 1);
-}
-
 /// The parts from 0 to 1 of @p curve at whose ends it is less smooth than between them.
 std::vector<double> partsOf(const PathCurve& curve) {
     std::vector<double> parts{0.0};
@@ -160,8 +156,7 @@ std::vector<double> Guide::knotsBetween(double from, double to) const {
     return knots;
 }
 
-std::vector<double> Guide::placesOn(const Vec3& on, const Vec3& normal, double near) const {
-    const auto off = [&](double place) { return (at(place) - on).dot(normal); };
+std::vector<double> Guide::sampled() const {
     std::vector<double> places{0.0};
     for (std::size_t i = 0; i < m_path.curves.size(); ++i) {
         const PathCurve& curve = m_path.curves[i];
@@ -176,6 +171,12 @@ std::vector<double> Guide::placesOn(const Vec3& on, const Vec3& normal, double n
             }
         }
     }
+    return places;
+}
+
+std::vector<double> Guide::placesOn(const Vec3& on, const Vec3& normal, double near) const {
+    const auto off = [&](double place) { return (at(place) - on).dot(normal); };
+    const std::vector<double> places = sampled();
     std::vector<double> offs;
     offs.reserve(places.size());
     for (const double place : places) offs.push_back(off(place));
@@ -214,6 +215,42 @@ std::vector<double> Guide::placesOn(const Vec3& on, const Vec3& normal, double n
     return found;
 }
 
+std::vector<double> Guide::placesAt(const Vec3& point, double near) const {
+    const std::vector<double> places = sampled();
+    const auto by = [&](double place) { return at(place).distanceTo(point); };
+    // How far it still has to go to where it is nearest, along itself.
+    const auto ahead = [&](double place, bool isBefore) {
+        return (point - at(place)).dot(isBefore ? wayTo(place) : way(place));
+    };
+    // Of two that are one place, that where one curve of it meets the next.
+    const auto isJoint = [](double place) { return place == std::floor(place); };
+    std::vector<double> found;
+    const auto offer = [&](double place) {
+        if (by(place) > near) return;
+        if (found.empty() || lengthTo(place) - lengthTo(found.back()) > 4.0 * near) {
+            found.push_back(place);
+        } else if (std::isfinite(near) && isJoint(place) != isJoint(found.back())) {
+            if (isJoint(place)) found.back() = place;
+        } else if (by(place) < by(found.back())) {
+            found.back() = place;
+        }
+    };
+    offer(places.front());
+    for (std::size_t i = 1; i < places.size(); ++i) {
+        double low = places[i - 1], high = places[i];
+        if (ahead(low, false) > 0.0 && ahead(high, true) < 0.0) {
+            for (int n = 0; n < 100; ++n) {
+                const double mid = 0.5 * (low + high);
+                if (mid <= low || mid >= high) break;
+                (ahead(mid, false) > 0.0 ? low : high) = mid;
+            }
+            offer(low);
+        }
+        offer(places[i]);
+    }
+    return found;
+}
+
 Guide Guide::back() const {
     Path path;
     path.isClosed = m_path.isClosed;
@@ -247,9 +284,8 @@ struct Touch {
 };
 
 /// Where @p guide touches @p section, to within @p near, in order along it. Refuses one that does
-/// not, with where it misses the one called @p which.
-std::vector<Touch> touchesOf(const Guide& guide, const LoftOutline& section,
-                             const std::string& which, double near) {
+/// not, with where it misses.
+std::vector<Touch> touchesOf(const Guide& guide, const LoftOutline& section, double near) {
     const draft::SketchPlane& plane = section.plane();
     std::vector<Touch> touches;
     double least = std::numeric_limits<double>::infinity();
@@ -280,25 +316,53 @@ std::vector<Touch> touchesOf(const Guide& guide, const LoftOutline& section,
     }
     if (!touches.empty()) return touches;
     if (!std::isfinite(least)) {
-        throw Refusal{guide.name() + " does not come to the plane of " + which +
+        throw Refusal{guide.name() + " does not come to the plane of " + section.name() +
                       "; a guide touches the outline of every section"};
     }
-    throw Refusal{guide.name() + " misses " + which + " by " + number(least) + ", at " +
+    throw Refusal{guide.name() + " misses " + section.name() + " by " + number(least) + ", at " +
                   describePoint(missed) + "; a guide touches the outline of every section"};
+}
+
+/// The same of a section that is a point.
+std::vector<Touch> touchesOfPoint(const Guide& guide, const LoftOutline& section, double near) {
+    const Vec3 point = section.placeAt(0.0);
+    std::vector<Touch> touches;
+    for (const double at : guide.placesAt(point, near)) touches.push_back({at, 0.0});
+    if (!touches.empty()) return touches;
+    double nearest = 0.0, least = std::numeric_limits<double>::infinity();
+    for (const double at : guide.placesAt(point, least)) {
+        const double by = guide.at(at).distanceTo(point);
+        if (by >= least) continue;
+        least = by;
+        nearest = at;
+    }
+    throw Refusal{guide.name() + " misses " + section.name() + ", " + describePoint(point) +
+                  ", by " + number(least) + ", at " + describePoint(guide.at(nearest)) +
+                  "; a guide goes through it"};
 }
 
 }  // namespace
 
-Followed followedThrough(Guide guide, const std::vector<LoftOutline>& sections, double near) {
+std::vector<Followed> followedThrough(const Guide& guide, const std::vector<LoftOutline>& sections,
+                                      double near) {
+    const bool hasPoint = sections.front().isPoint() || sections.back().isPoint();
     std::vector<std::vector<Touch>> touches;
-    for (std::size_t k = 0; k < sections.size(); ++k) {
-        touches.push_back(touchesOf(guide, sections[k], numbered(k), near));
+    touches.reserve(sections.size());
+    for (const LoftOutline& section : sections) {
+        touches.push_back(section.isPoint() ? touchesOfPoint(guide, section, near)
+                                            : touchesOf(guide, section, near));
     }
     // From each place where it touches the first on to the next that it touches each time, either
     // way along it: the shortest that comes to the last.
-    std::vector<Touch> best;
-    double shortest = std::numeric_limits<double>::infinity();
-    for (const double sense : {1.0, -1.0}) {
+    struct Run {
+        std::vector<Touch> through;
+        double length = std::numeric_limits<double>::infinity();
+        bool isBack = false;
+    };
+    const auto runOf = [&](bool isBack) {
+        const double sense = isBack ? -1.0 : 1.0;
+        Run best;
+        best.isBack = isBack;
         for (const Touch& start : touches.front()) {
             std::vector<Touch> run{start};
             for (std::size_t k = 1; k < sections.size(); ++k) {
@@ -313,20 +377,38 @@ Followed followedThrough(Guide guide, const std::vector<LoftOutline>& sections, 
             if (run.size() < sections.size()) continue;
             const double length =
                 std::abs(guide.lengthTo(run.back().at) - guide.lengthTo(run.front().at));
-            if (length >= shortest) continue;
-            shortest = length;
-            best = std::move(run);
+            if (length >= best.length) continue;
+            best.length = length;
+            best.through = std::move(run);
+        }
+        return best;
+    };
+    std::vector<Run> runs;
+    for (const bool isBack : {false, true}) {
+        Run run = runOf(isBack);
+        if (run.through.empty()) continue;
+        // To a point it comes from each side; from section to section, the shorter way.
+        if (runs.empty() || hasPoint) {
+            runs.push_back(std::move(run));
+        } else if (run.length < runs.front().length) {
+            runs.front() = std::move(run);
         }
     }
-    if (best.empty()) {
+    if (runs.empty()) {
         throw Refusal{guide.name() + " does not come to the sections in their order"};
     }
-    const bool isBack = best.back().at < best.front().at;
     const double all = guide.places();
-    Followed followed{isBack ? guide.back() : std::move(guide), {}, {}};
-    for (const Touch& touch : best) {
-        followed.at.push_back(isBack ? all - touch.at : touch.at);
-        followed.places.push_back(touch.place);
+    std::vector<Followed> followed;
+    for (const Run& run : runs) {
+        Followed one{run.isBack ? guide.back() : guide, {}, {}};
+        for (const Touch& touch : run.through) {
+            one.at.push_back(run.isBack ? all - touch.at : touch.at);
+            one.places.push_back(touch.place);
+        }
+        // What goes with a place of a point is that place of the section next to it.
+        if (sections.back().isPoint()) one.places.back() = one.places[one.places.size() - 2];
+        if (sections.front().isPoint()) one.places.front() = one.places[1];
+        followed.push_back(std::move(one));
     }
     return followed;
 }
@@ -334,12 +416,13 @@ Followed followedThrough(Guide guide, const std::vector<LoftOutline>& sections, 
 void keepGuidesApart(const std::vector<Followed>& guides, const std::vector<LoftOutline>& sections,
                      double near) {
     for (std::size_t k = 0; k < sections.size(); ++k) {
+        if (sections[k].isPoint()) continue;
         for (std::size_t i = 0; i < guides.size(); ++i) {
             for (std::size_t j = i + 1; j < guides.size(); ++j) {
                 const Vec2 one = sections[k].at(guides[i].places[k]);
                 if (one.distanceTo(sections[k].at(guides[j].places[k])) > 4.0 * near) continue;
                 throw Refusal{guides[i].guide.name() + " and " + guides[j].guide.name() +
-                              " meet at " + numbered(k) + "; guides stay apart"};
+                              " meet at " + sections[k].name() + "; guides stay apart"};
             }
         }
     }
@@ -355,8 +438,9 @@ void keepGuidesApart(const std::vector<Followed>& guides, const std::vector<Loft
                              guides[order[i]].places[k]);
         }
         if (round < 1.5) continue;
-        throw Refusal{"the guides go round " + numbered(k) + " in another order than round " +
-                      numbered(0) + "; guides do not cross"};
+        throw Refusal{"the guides go round " + sections[k].name() +
+                      " in another order than round " + sections.front().name() +
+                      "; guides do not cross"};
     }
 }
 

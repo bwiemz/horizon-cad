@@ -376,8 +376,8 @@ TEST(ExactLoftTest, SidesThatShareACurveAreToldByWhatTheyGoTo) {
 TEST(ExactLoftTest, SaysWhichSectionItCannotUse) {
     const LoftSection square{outline(kSquare), level(0)};
     const LoftSection above{outline(kSquare, 11), level(10)};
-    EXPECT_EQ(refusalOf({}), "a loft needs at least two sections");
-    EXPECT_EQ(refusalOf({square}), "a loft needs at least two sections");
+    EXPECT_EQ(refusalOf({}), "a loft needs at least two sections, or one and a point");
+    EXPECT_EQ(refusalOf({square}), "a loft needs at least two sections, or one and a point");
     {
         Entities open = outline(kSquare, 11);
         open.pop_back();

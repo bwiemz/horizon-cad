@@ -101,7 +101,8 @@ ToolResult documentInfo(const CadContext& context) {
 json describeFeature(const doc::Document& document, const doc::Feature& feature,
                      std::size_t index) {
     json parameters = json::object();
-    for (const auto& [name, value] : feature.parameters()) {
+    const auto values = feature.parameters();
+    for (const auto& [name, value] : values) {
         const auto kind = feature.parameterKind(name);
         json entry = {{"kind", kindName(kind)}};
         switch (kind) {
@@ -126,6 +127,7 @@ json describeFeature(const doc::Document& document, const doc::Feature& feature,
                 entry["value"] = round6(value);
                 break;
         }
+        if (!feature.usesParameter(name, values)) entry["in_use"] = false;
         parameters[name] = std::move(entry);
     }
     json out = {{"index", index},
@@ -447,7 +449,8 @@ void registerQueryTools(ToolRegistry& registry, const Context& context) {
 
     registry.add({"list_features",
                   "List the part's features in history order, with each one's index, type, "
-                  "parameters (value and kind: lengths in mm, angles in degrees), vectors, "
+                  "parameters (value and kind: lengths in mm, angles in degrees; in_use false "
+                  "where another choice would have to be made for it to matter), vectors, "
                   "references, expressions, body operation, and failures.",
                   object(json::object())},
                  ToolAccess::Read, [context](const json&) { return listFeatures(*context); });

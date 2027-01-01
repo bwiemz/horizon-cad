@@ -107,6 +107,11 @@ Columns Laid::joinAll() {
 
 void Laid::match(std::size_t level) {
     const LoftOutline &one = m_sections[level], &next = m_sections[level + 1];
+    // A point is the outline next to it once more.
+    if (one.isPoint() || next.isPoint()) {
+        m_between.push_back({{0.0, 0.0}});
+        return;
+    }
     if (m_held.empty()) {
         m_between.push_back(matched(one, m_marks[level], next));
         return;
@@ -234,6 +239,17 @@ Reach partOf(const LoftOutline& section, double from, double to) {
     part.last = (start + turns * b) * (isFront ? 1.0 : -1.0);
     part.from = part.at(part.first);
     part.to = part.at(part.last);
+    return part;
+}
+
+Reach drawnTo(Reach part, const Vec3& point) {
+    part.from = part.to = part.middle = point;
+    part.radius = part.other = 0.0;
+    if (part.spline) {
+        part.spline = std::make_shared<const geo::NurbsCurve>(
+            std::vector<Vec3>(part.spline->controlPoints().size(), point), part.spline->weights(),
+            part.spline->knots(), part.spline->degree());
+    }
     return part;
 }
 

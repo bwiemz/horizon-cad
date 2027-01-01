@@ -69,6 +69,9 @@ public:
     /// Fields of the caller's own, a child of dialog(), as wide as the form.
     void wide(QWidget* fields);
 
+    /// Show @p field, one that it has made, with its label, or leave both out.
+    void setShown(QWidget* field, bool isShown);
+
     /// Show the form; true when accepted.
     bool exec();
 

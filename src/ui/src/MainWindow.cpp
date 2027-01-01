@@ -4167,6 +4167,7 @@ void MainWindow::onFeatureDoubleClicked(int featureIndex) {
     // keeps the stored value exactly.
     using Kind = doc::Feature::ParameterKind;
     struct Field {
+        QWidget* shown;
         std::function<double()> read;  ///< in the parameter's own units
         std::function<bool()> touched;
         /// The expression it is given, as kept; empty for a number
@@ -4210,7 +4211,7 @@ void MainWindow::onFeatureDoubleClicked(int featureIndex) {
                 if (const std::string kept = expressionOf(name); !kept.empty()) {
                     spin->setExpression(kept, value * math::kRadToDeg);
                 }
-                fields[name] = {[spin] { return spin->value() * math::kDegToRad; },
+                fields[name] = {spin, [spin] { return spin->value() * math::kDegToRad; },
                                 [spin, shown = spin->value()] { return spin->value() != shown; },
                                 [spin] { return spin->expression(); }};
                 break;
@@ -4218,7 +4219,7 @@ void MainWindow::onFeatureDoubleClicked(int featureIndex) {
             case Kind::Count: {
                 auto* count = form.count(key, parameterLabel(name) + QStringLiteral(":"),
                                          static_cast<int>(std::lround(value)), 0, 1000000);
-                fields[name] = {[count] { return static_cast<double>(count->value()); },
+                fields[name] = {count, [count] { return static_cast<double>(count->value()); },
                                 [count, shown = count->value()] { return count->value() != shown; },
                                 nullptr};
                 break;
@@ -4226,13 +4227,14 @@ void MainWindow::onFeatureDoubleClicked(int featureIndex) {
             case Kind::Choice: {
                 QStringList names;
                 for (const auto& choiceName : feat->parameterChoices(name)) {
-                    names << tr(choiceName.c_str());
+                    names << choiceLabel(choiceName);
                 }
                 auto* choice = form.choice(key, parameterLabel(name) + QStringLiteral(":"), names);
                 choice->setCurrentIndex(
                     std::clamp(static_cast<int>(std::lround(value)), 0,
                                std::max(0, static_cast<int>(names.size()) - 1)));
-                fields[name] = {[choice] { return static_cast<double>(choice->currentIndex()); },
+                fields[name] = {choice,
+                                [choice] { return static_cast<double>(choice->currentIndex()); },
                                 [choice, shown = choice->currentIndex()] {
                                     return choice->currentIndex() != shown;
                                 },
@@ -4242,7 +4244,7 @@ void MainWindow::onFeatureDoubleClicked(int featureIndex) {
             case Kind::Number: {
                 auto* spin = form.number(key, parameterLabel(name) + QStringLiteral(":"), value,
                                          -1e9, 1e9, 4);
-                fields[name] = {[spin] { return spin->value(); },
+                fields[name] = {spin, [spin] { return spin->value(); },
                                 [spin, shown = spin->value()] { return spin->value() != shown; },
                                 nullptr};
                 break;
@@ -4250,16 +4252,35 @@ void MainWindow::onFeatureDoubleClicked(int featureIndex) {
             case Kind::Length: {
                 auto* spin = form.length(key, parameterLabel(name) + QStringLiteral(":"), value,
                                          -1e9, 1e9, 4);
-                spin->setToolTip(edgeOfParameter(*feat, name));
+                spin->setToolTip(parameterTip(*feat, name));
                 spin->setResolver(resolverFor(math::QuantityKind::Length));
                 if (const std::string kept = expressionOf(name); !kept.empty()) {
                     spin->setExpression(kept, value);
                 }
-                fields[name] = {[spin] { return spin->value(); },
+                fields[name] = {spin, [spin] { return spin->value(); },
                                 [spin, shown = spin->value()] { return spin->value() != shown; },
                                 [spin] { return spin->expression(); }};
                 break;
             }
+        }
+    }
+
+    // Those alone that change anything with what the choices say. The feature is found by its ID
+    // each time: one that fails to build while the form is open may be gone.
+    const auto showThoseUsed = [this, &form, &fields, &params, &featureId] {
+        const doc::FeatureTree& tree = m_document->featureTree();
+        const auto at = tree.indexOfId(featureId);
+        if (!at) return;
+        std::map<std::string, double> values = params;
+        for (const auto& [name, field] : fields) values[name] = field.read();
+        for (const auto& [name, field] : fields) {
+            form.setShown(field.shown, tree.feature(*at)->usesParameter(name, values));
+        }
+    };
+    showThoseUsed();
+    for (const auto& [name, field] : fields) {
+        if (auto* choice = qobject_cast<QComboBox*>(field.shown)) {
+            connect(choice, &QComboBox::currentIndexChanged, &form.dialog(), showThoseUsed);
         }
     }
 

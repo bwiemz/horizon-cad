@@ -36,6 +36,8 @@ constexpr double kMostPast = 0.5;
 /// How far off a plane, or another kind of surface, a B-spline may be to be one: a part of the
 /// tolerance.
 constexpr double kOffAKind = 0.05;
+/// Of the longer of a surface's derivatives, how much across the other is nothing: at a pole.
+constexpr double kPole = 1e-9;
 
 /// Whether du x dv of a surface about @p frame points from its axis or its centre.
 double outOf(const geo::Frame& frame) {
@@ -66,6 +68,13 @@ Offset made(Args&&... args) {
     return offset;
 }
 
+/// Whether a surface goes two ways where its derivatives are @p du and @p dv, as it doesn't at a
+/// pole: but for rounding, they are none there, or along one another.
+bool hasWays(const Vec3& du, const Vec3& dv) {
+    const double most = std::max(du.length(), dv.length());
+    return du.cross(dv).length() > kPole * most * most;
+}
+
 /// A B-spline moved along its normals.
 class Moved {
 public:
@@ -85,10 +94,11 @@ public:
         if (!s) return {{}, 0.0, false};
         const Vec3 across = s->du.cross(s->dv);
         const double length = across.length();
-        const Vec3 normal = length > 0.0 ? across / length : m_surface.normal(u, v);
+        const bool isPole = !hasWays(s->du, s->dv);
+        const Vec3 normal = isPole ? m_surface.normal(u, v) : across / length;
         Place place;
         place.at.point = s->point + normal * m_by;
-        if (!(length > 0.0)) {
+        if (isPole) {
             place.isThere = normal.length() > 0.5;
             return place;  // at a pole: no derivatives to go by
         }
@@ -141,12 +151,48 @@ Folds foldsOf(const geo::NurbsSurface& surface, double by, const geo::intersect:
             const Moved::Place place = moved.at(s, t);
             if (!place.isThere) folds.isPointed = true;
             const geo::SurfacePoint is = surface.evaluateWithDerivatives(s, t);
-            if (!(is.du.cross(is.dv).length() > 0.0)) continue;
+            if (!hasWays(is.du, is.dv)) continue;
             ++folds.looked;
             if (!(place.least > 1e-9)) ++folds.folded;
         }
     }
     return folds;
+}
+
+/// Whether all of @p surface is at one point at the start of v, or at the end of it, or of u.
+bool isPole(const geo::NurbsSurface& surface, bool alongV, bool atEnd) {
+    const std::vector<std::vector<Vec3>>& points = surface.controlPoints();
+    const std::size_t rows = points.size();
+    const std::size_t columns = points.front().size();
+    const std::size_t end = !atEnd ? 0 : (alongV ? columns : rows) - 1;
+    const auto pointAt = [&](std::size_t i) { return alongV ? points[i][end] : points[end][i]; };
+    for (std::size_t i = 1; i < (alongV ? rows : columns); ++i) {
+        if (pointAt(i).distanceTo(pointAt(0)) > kPole * pointAt(0).length()) return false;
+    }
+    return true;
+}
+
+/// @p part of @p surface along v, or along u, where it goes past no pole: there it would be on what
+/// is there turned over. Nothing where one is as sharp as a cone's tip, by which it folds however
+/// little it is moved, or comes apart.
+std::optional<geo::Interval> upToPoles(const geo::NurbsSurface& surface, geo::Interval part,
+                                       bool alongV) {
+    const geo::Interval all = alongV ? surface.vRange() : surface.uRange();
+    const geo::Interval across = alongV ? surface.uRange() : surface.vRange();
+    for (const bool atEnd : {false, true}) {
+        const double end = atEnd ? all.max : all.min;
+        if ((atEnd ? part.max < end : part.min > end) || !isPole(surface, alongV, atEnd)) continue;
+        const auto normalAt = [&](int look) {
+            const double at = across.min + (across.max - across.min) * look / (kLooks - 1);
+            return alongV ? surface.normal(at, end) : surface.normal(end, at);
+        };
+        const Vec3 first = normalAt(0);
+        for (int look = 1; look < kLooks; ++look) {
+            if (first.distanceTo(normalAt(look)) > kSmooth) return std::nullopt;
+        }
+        (atEnd ? part.max : part.min) = end;
+    }
+    return part;
 }
 
 Offset offsetOf(const geo::NurbsSurface& surface, double by, const geo::intersect::UvBox& box,
@@ -156,8 +202,11 @@ Offset offsetOf(const geo::NurbsSurface& surface, double by, const geo::intersec
     if (folds.looked == 0) return refused("it has no size");
     if (folds.folded == folds.looked) return gone();
     if (folds.folded > 0) return refused("it is too round in places");
-    const Course alongU = courseOff(surface, true, box.u);
-    const Course alongV = courseOff(surface, false, box.v);
+    const std::optional<geo::Interval> partU = upToPoles(surface, box.u, false);
+    const std::optional<geo::Interval> partV = upToPoles(surface, box.v, true);
+    if (!partU || !partV) return refused("it comes to a sharp point");
+    const Course alongU = courseOff(surface, true, *partU);
+    const Course alongV = courseOff(surface, false, *partV);
     const Moved moved(surface, by);
     Offset offset;
     offset.surface = surfaceThrough([&](double s, double t) { return moved.at(s, t).at; }, alongU,
@@ -378,7 +427,8 @@ Standing standingOffset(const geo::NurbsSurface& surface, double by, const Vec3&
     const auto there = surface.continued(near.x, near.y);
     if (!there) return {1e300, surface.normal(near.x, near.y)};
     const Vec3 across = there->du.cross(there->dv);
-    const Vec3 way = across / across.length();
+    const Vec3 way =
+        hasWays(there->du, there->dv) ? across / across.length() : surface.normal(near.x, near.y);
     return {(at - there->point).dot(way) - by, way};
 }
 

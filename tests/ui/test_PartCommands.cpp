@@ -5,10 +5,13 @@
 #include <gtest/gtest.h>
 
 #include <QAction>
+#include <QComboBox>
+#include <QCoreApplication>
 #include <QFile>
 #include <QListWidget>
 #include <QStatusBar>
 #include <QTemporaryDir>
+#include <QTranslator>
 #include <QTreeWidget>
 #include <cmath>
 #include <memory>
@@ -144,7 +147,7 @@ TEST(PartCommandsTest, ALoftJoinsSketchesOnADatumPlane) {
 }
 
 // Through three sketches a loft goes smoothly, or straight from each to the next as its form is
-// told; it is asked nothing through two, and its edit form changes it.
+// told; it is asked that through no fewer, and its edit form changes it.
 TEST(PartCommandsTest, ALoftThroughThreeSketchesIsSmoothOrStraight) {
     PartWindow w;
     auto& doc = *w.activeDocument();
@@ -187,6 +190,114 @@ TEST(PartCommandsTest, ALoftThroughThreeSketchesIsSmoothOrStraight) {
     EXPECT_EQ(doc.solid()->faceCount(), 10u);
     trigger(w, "action_undo");
     EXPECT_NEAR(partVolume(doc), smooth, 1e-9 * smooth);
+}
+
+// A loft may end at a point, and through one sketch must: its form asks where that is, and how the
+// loft goes between, where it matters, and its edit form does too.
+TEST(PartCommandsTest, ALoftEndsAtAPoint) {
+    PartWindow w;
+    auto& doc = *w.activeDocument();
+    auto disc = std::make_shared<hz::doc::Sketch>();
+    disc->addEntity(std::make_shared<hz::draft::DraftCircle>(Vec2(0, 0), 6.0));
+    disc->setName("Section");
+    doc.addSketch(std::move(disc));
+    const QStringList section{QStringLiteral("Section")};
+    const auto shown = [](const QDialog& form, const char* name) {
+        const auto* field = form.findChild<QWidget*>(QString::fromLatin1(name));
+        EXPECT_NE(field, nullptr) << name;
+        return field != nullptr && field->isVisible();
+    };
+
+    run(w, "action_loft", QStringLiteral("Loft"),
+        FormAnswers().check(QStringLiteral("sections"), section).then([&](QDialog& form) {
+            EXPECT_FALSE(shown(form, "startHeight"));
+            EXPECT_FALSE(shown(form, "stopHeight"));
+            EXPECT_FALSE(shown(form, "between"));
+        }));
+    EXPECT_EQ(doc.featureTree().featureCount(), 0u);
+    EXPECT_TRUE(w.statusBar()->currentMessage().contains(QStringLiteral("one and a point")))
+        << w.statusBar()->currentMessage().toStdString();
+
+    run(w, "action_loft", QStringLiteral("Loft"),
+        FormAnswers()
+            .check(QStringLiteral("sections"), section)
+            .choose(QStringLiteral("stop"), QStringLiteral("At a sharp point"))
+            .number(QStringLiteral("stopHeight"), 9.0)
+            .number(QStringLiteral("stopX"), 2.0)
+            .then([&](QDialog& form) {
+                EXPECT_FALSE(shown(form, "startHeight"));
+                EXPECT_TRUE(shown(form, "stopHeight"));
+                EXPECT_TRUE(shown(form, "stopY"));
+                EXPECT_FALSE(shown(form, "between")) << "through one section there is one way";
+            }));
+    ASSERT_EQ(doc.featureTree().featureCount(), 1u)
+        << w.statusBar()->currentMessage().toStdString();
+    const double pi = std::acos(-1.0);
+    EXPECT_NEAR(partVolume(doc), 36.0 * pi * 3.0, 1e-6);
+
+    selectFeature(w, 0);
+    FormFiller filler(QStringLiteral("Edit Loft"),
+                      FormAnswers()
+                          .choose(QStringLiteral("start"), QStringLiteral("At a rounded point"))
+                          .choose(QStringLiteral("stop"), QStringLiteral("At a rounded point"))
+                          .number(QStringLiteral("startHeight"), 6.0)
+                          .number(QStringLiteral("stopHeight"), 6.0)
+                          .number(QStringLiteral("stopX"), 0.0)
+                          .then([&](QDialog& form) {
+                              EXPECT_TRUE(shown(form, "startHeight"));
+                              EXPECT_TRUE(shown(form, "between"));
+                          }));
+    trigger(*w.findChild<hz::ui::FeatureTreePanel*>(), "editFeature");
+    ASSERT_TRUE(filler.seen());
+    EXPECT_NEAR(filler.shown(QStringLiteral("stopHeight")), 9.0, 1e-12);
+    EXPECT_NEAR(partVolume(doc), 4.0 / 3.0 * pi * 216.0, 1e-6) << "a ball";
+    trigger(w, "action_undo");
+    EXPECT_NEAR(partVolume(doc), 36.0 * pi * 3.0, 1e-6);
+}
+
+namespace {
+
+/// Translates all that the part's commands say into itself in guillemets, and nothing else.
+class CommandsCatalog : public QTranslator {
+public:
+    bool isEmpty() const override { return false; }
+    QString translate(const char* context, const char* sourceText, const char* /*disambiguation*/,
+                      int /*n*/) const override {
+        if (std::string_view(context) != "hz::ui::PartCommands") return {};
+        return QStringLiteral("\u00AB%1\u00BB").arg(QString::fromLatin1(sourceText));
+    }
+};
+
+}  // namespace
+
+// The Edit form lists a feature's choices in the user's language, as the form that made it does:
+// they were looked for among the window's own words, where they are not, and shown in English.
+TEST(PartCommandsTest, TheEditFormsChoicesAreTranslated) {
+    PartWindow w;
+    auto& doc = *w.activeDocument();
+    auto square = std::make_shared<hz::doc::Sketch>();
+    square->addEntity(std::make_shared<hz::draft::DraftRectangle>(Vec2(0, 0), Vec2(4, 4)));
+    doc.addSketch(square);
+    auto loft = std::make_unique<hz::doc::LoftFeature>(
+        std::vector<std::shared_ptr<hz::doc::Sketch>>{square});
+    loft->setEnds({{}, hz::model::LoftPoint{3.0, {}, false}});
+    doc.featureTree().addFeature(std::move(loft));
+    w.findChild<hz::ui::FeatureTreePanel*>()->refresh(doc.featureTree());
+
+    CommandsCatalog catalog;
+    ASSERT_TRUE(QCoreApplication::installTranslator(&catalog));
+    QStringList listed;
+    selectFeature(w, 0);
+    FormFiller filler(QStringLiteral("Edit Loft"), FormAnswers().then([&](QDialog& form) {
+        const auto* stop = form.findChild<QComboBox*>(QStringLiteral("stop"));
+        for (int i = 0; stop != nullptr && i < stop->count(); ++i) listed << stop->itemText(i);
+    }));
+    trigger(*w.findChild<hz::ui::FeatureTreePanel*>(), "editFeature");
+    QCoreApplication::removeTranslator(&catalog);
+    ASSERT_TRUE(filler.seen());
+    EXPECT_EQ(listed, (QStringList{QStringLiteral("\u00ABAt the last section\u00BB"),
+                                   QStringLiteral("\u00ABAt a sharp point\u00BB"),
+                                   QStringLiteral("\u00ABAt a rounded point\u00BB")}));
 }
 
 // A loft is asked for the curves it goes along where a sketch is no closed outline.

@@ -61,6 +61,7 @@ add_library(hz_modeling STATIC
     src/exactblend/Body.cpp
     src/exactblend/Corner.cpp
     src/exactblend/Crossing.cpp
+    src/exactblend/DomeWall.cpp
     src/exactblend/Hollow.cpp
     src/exactblend/Mitre.cpp
     src/exactblend/Net.cpp
@@ -83,6 +84,7 @@ add_library(hz_modeling STATIC
     src/exactswept/Pace.cpp
     src/exactswept/Path.cpp
     src/exactswept/Meets.cpp
+    src/exactswept/Dome.cpp
     src/exactswept/Route.cpp
     src/exactswept/Rows.cpp
     src/exactswept/Sections.cpp

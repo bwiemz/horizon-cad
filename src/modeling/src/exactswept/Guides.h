@@ -44,6 +44,10 @@ public:
     /// and turns back.
     std::vector<double> placesOn(const math::Vec3& on, const math::Vec3& normal, double near) const;
 
+    /// The places where it comes to @p point, to within @p near: of each stretch that does, the one
+    /// nearest to it.
+    std::vector<double> placesAt(const math::Vec3& point, double near) const;
+
     /// The same run the other way.
     Guide back() const;
 
@@ -59,6 +63,8 @@ private:
     std::vector<double> m_starts;  ///< how long it is up to each curve, and all in all
 
     std::size_t curveAt(double place) const;
+    /// Places along it, from its start to its end, between which it turns little.
+    std::vector<double> sampled() const;
 };
 
 /// A guide as it runs from the first of some sections to the last.
@@ -74,11 +80,14 @@ std::vector<Guide> guidesOf(const std::vector<std::shared_ptr<draft::DraftEntity
                             const draft::SketchPlane& plane, const std::string& name);
 
 /// @p guide as it goes through @p sections, whose outlines it is to touch to within @p near, each
-/// once on the way from the first to the last. Refuses one that does not, with where it misses.
-Followed followedThrough(Guide guide, const std::vector<LoftOutline>& sections, double near);
+/// once on the way from the first to the last. Where one of them is a point, that is twice for a
+/// guide that comes to it from one side and goes on to another. Refuses one that does not go
+/// through them, with where it misses.
+std::vector<Followed> followedThrough(const Guide& guide, const std::vector<LoftOutline>& sections,
+                                      double near);
 
-/// Refuses guides of which two touch a section at one place, to within @p near, or that go round
-/// one section in another order than round the next.
+/// Refuses guides of which two touch a section at one place, to within @p near, but where that is a
+/// point; or that go round one section in another order than round the next.
 void keepGuidesApart(const std::vector<Followed>& guides, const std::vector<LoftOutline>& sections,
                      double near);
 

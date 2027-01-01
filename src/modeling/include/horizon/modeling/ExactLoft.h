@@ -3,11 +3,13 @@
 // Lofts with exact faces (exact kernel, stage 7): from one section to the next, with no facets.
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "horizon/drafting/DraftEntity.h"
 #include "horizon/drafting/SketchPlane.h"
+#include "horizon/math/Vec2.h"
 #include "horizon/topology/Solid.h"
 
 namespace hz::model {
@@ -23,6 +25,25 @@ struct LoftSection {
 struct LoftGuide {
     std::vector<std::shared_ptr<draft::DraftEntity>> path;
     draft::SketchPlane plane;
+};
+
+/// A point that a loft comes to past the first or the last of its sections, told from that one: as
+/// a nose cone comes to its tip.
+struct LoftPoint {
+    /// How far past the section's plane it is, the way that the loft goes to that from the one
+    /// before it, or from it to the next: with one section, along the sketch's normal to the end
+    /// and against it to the start. Below 0 it is on the other side, which makes a hollow there.
+    double height = 0.0;
+    /// Where it is over the section, along the sketch's axes, from above the middle of the outline:
+    /// of its length, as a circle's middle and a rectangle's are.
+    math::Vec2 aside;
+    /// Whether the loft comes round to it, as a dome does, and not straight, as a cone.
+    bool isRounded = false;
+};
+
+/// The points that a loft starts and ends at, where it doesn't at its first or its last section.
+struct LoftEnds {
+    std::optional<LoftPoint> start, end;
 };
 
 namespace exact {
@@ -92,6 +113,34 @@ std::unique_ptr<topo::Solid> loft(const std::vector<LoftSection>& sections, Betw
 /// along the sections between two of them; where two meet at a section, or cross; and where they
 /// turn it so far from one section to the next that it would come to nothing between them.
 std::unique_ptr<topo::Solid> loft(const std::vector<LoftSection>& sections,
+                                  const std::vector<LoftGuide>& guides, Between between,
+                                  const std::string& feature, std::string* reason = nullptr);
+
+/// The same from the point, or to the point, that @p ends has, or both. One section is enough then.
+///
+/// **To a point** the sides of the section next to it all come together there. So a circle under a
+/// point is a cone, or half a sphere or of an ellipsoid where that is rounded, and a square one of
+/// four flat sides, or a vault of four curved ones.
+///
+/// Straight between its sections, the loft goes straight to a point, or as a dome: at each height
+/// that outline, smaller by as much as a quarter of an ellipse is nearer to its axis there. Smooth,
+/// it goes on evenly to a sharp point as through any section. It is what it would be without a
+/// rounded one, and a dome goes on from there, with no crease between them: each place sets out the
+/// way that the loft comes to it, and turns to the point along a plane parallel to the section. In
+/// a hollow a dome is as in a straight one.
+///
+/// **Its faces** are named as those of the loft without the points, wherever they were there, and
+/// those to a point have `/level:start` or `/level:end` after the curve. There is no cap at a
+/// point.
+///
+/// **Its guides**, where there are any, all go through a point, and tell how the loft comes to it,
+/// whether it is said to be rounded or not. One that goes over it from side to side, as an arc over
+/// a dome does, is two, one to each side. Between it and the section next to it the outline is that
+/// section's, made smaller about its middle to where the guides go: so along one guide, a circle
+/// under a point stays a circle about the line between its middle and that.
+///
+/// Refused as well where a point is in the plane of the section next to it, or a guide misses it.
+std::unique_ptr<topo::Solid> loft(const std::vector<LoftSection>& sections, const LoftEnds& ends,
                                   const std::vector<LoftGuide>& guides, Between between,
                                   const std::string& feature, std::string* reason = nullptr);
 

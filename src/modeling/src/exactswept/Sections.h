@@ -4,6 +4,8 @@
 
 #include <array>
 #include <cstddef>
+#include <optional>
+#include <string>
 #include <vector>
 
 #include "../ExactProfile.h"
@@ -27,7 +29,19 @@ class LoftOutline {
 public:
     /// @p loop goes round @p plane counter-clockwise as seen from its normal's side, and here the
     /// other way where @p isTurned.
-    LoftOutline(const draft::SketchPlane& plane, Loop loop, bool isTurned);
+    /// @p name is what it is called where something is said of it: "section 1".
+    LoftOutline(const draft::SketchPlane& plane, Loop loop, bool isTurned, std::string name);
+
+    /// The point @p at that a loft comes to from @p next, the section next to it. It is that
+    /// outline once more, moved so that its middle is there: what goes with what round it is as it
+    /// is round that, and all of it is at the point (placeAt()).
+    static LoftOutline pointFrom(const LoftOutline& next, const math::Vec3& at, bool isRounded,
+                                 std::string name);
+
+    const std::string& name() const { return m_name; }
+    bool isPoint() const { return m_point.has_value(); }
+    /// Whether the loft comes round to the point that it is, and not straight.
+    bool isRounded() const { return m_isRounded; }
 
     const draft::SketchPlane& plane() const { return m_plane; }
     const Loop& loop() const { return m_loop; }
@@ -37,7 +51,7 @@ public:
     double length() const { return m_length; }
     /// The middle of the outline, each part of it counting for its length.
     const math::Vec2& centre() const { return m_centre; }
-    /// What it encloses, along its way.
+    /// What it encloses, along its way; of a point, what the outline that it is does.
     math::Vec3 area() const;
 
     /// Whether it is one curve with no corner.
@@ -54,6 +68,8 @@ public:
     /// its place goes: as long as the whole of it is, along lines and arcs.
     math::Vec2 at(double place) const;
     math::Vec2 runs(double place) const;
+    /// Where @p place is in space: at the point, of one that is that.
+    math::Vec3 placeAt(double place) const;
     /// The place of it that is nearest to @p point.
     double nearestTo(const math::Vec2& point) const;
     /// Whether it turns at @p place by more than kSmoothTurn: at a corner of it, and there only.
@@ -66,6 +82,9 @@ private:
     std::vector<double> m_starts;
     double m_length = 0.0;
     math::Vec2 m_centre;
+    std::string m_name;
+    std::optional<math::Vec3> m_point;
+    bool m_isRounded = false;
 };
 
 /// Places of one section and the places of the next that they go with, in order round them. The

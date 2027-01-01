@@ -15,9 +15,6 @@ using math::Vec3;
 
 namespace {
 
-/// How near to a plane, a cylinder or a cone a side is that is one, of the tolerance.
-constexpr double kSame = 0.01;
-
 /// The cylinder or the cone that all of @p parts, arcs, go round.
 std::shared_ptr<const geo::Surface> roundThrough(const std::vector<Reach>& parts,
                                                  double tolerance) {
@@ -26,7 +23,9 @@ std::shared_ptr<const geo::Surface> roundThrough(const std::vector<Reach>& parts
     const Vec3 up = foot.x.cross(foot.y);
     const double height = (top.middle - foot.middle).dot(up);
     if (!(std::abs(height) > tolerance)) return nullptr;
-    const Vec3 toFirst = (foot.from - foot.middle) / foot.radius;
+    // One of the two may be a point, which it comes to.
+    const Reach& wide = top.radius > foot.radius ? top : foot;
+    const Vec3 toFirst = (wide.from - wide.middle) / wide.radius;
     const double grows = (top.radius - foot.radius) / height;
     double before = 0.0;
     for (const Reach& part : parts) {
@@ -95,8 +94,7 @@ std::shared_ptr<const geo::Surface> flatThrough(const std::vector<std::vector<We
 }
 
 std::shared_ptr<const geo::Surface> surfaceOn(const std::vector<std::vector<Weighted>>& net,
-                                              std::vector<double> knots, int degree,
-                                              const Through& through) {
+                                              Along round, Along up) {
     std::vector<std::vector<Vec3>> points;
     std::vector<std::vector<double>> weights;
     for (const auto& column : net) {
@@ -109,8 +107,21 @@ std::shared_ptr<const geo::Surface> surfaceOn(const std::vector<std::vector<Weig
         }
     }
     return std::make_shared<geo::NurbsSurface>(std::move(points), std::move(weights),
-                                               std::move(knots), through.knots(), degree,
-                                               through.degree());
+                                               std::move(round.knots), std::move(up.knots),
+                                               round.degree, up.degree);
+}
+
+std::optional<SideNet> netThrough(const std::vector<Reach>& parts, const Through& through) {
+    std::optional<Rows> rows = rowsThrough(parts, parts.size() > 2);
+    if (!rows) return std::nullopt;
+    SideNet net;
+    net.columns.resize(rows->of.front().size());
+    for (const auto& row : rows->of) {
+        for (std::size_t i = 0; i < net.columns.size(); ++i) net.columns[i].push_back(row[i]);
+    }
+    for (auto& column : net.columns) column = through.controls(std::move(column));
+    net.round = {std::move(rows->knots), rows->degree};
+    return net;
 }
 
 std::optional<SweptSide> sideThrough(const std::vector<Reach>& parts, const Through& through,
@@ -118,27 +129,27 @@ std::optional<SweptSide> sideThrough(const std::vector<Reach>& parts, const Thro
     const auto are = [&](const auto& kind) {
         return std::all_of(parts.begin(), parts.end(), kind);
     };
-    const double near = kSame * tolerance.linear;
+    const double near = kSameKind * tolerance.linear;
     SweptSide side;
     if (are([](const Reach& part) { return part.isRound; })) {
         side.surface = roundThrough(parts, near);
-        side.reversed = parts.front().last < parts.front().first;
+        // Out of it, seen from the middle, but in an arc that turns the other way, or where the
+        // loft goes back on itself.
+        const Reach &first = parts.front(), &last = parts.back();
+        const bool goesBack = (last.middle - first.middle).dot(first.x.cross(first.y)) < 0.0;
+        side.reversed = (first.last < first.first) != goesBack;
         if (side.surface) return side;
         side.reversed = false;
     }
 
-    std::optional<Rows> rows = rowsThrough(parts, parts.size() > 2);
-    if (!rows) return std::nullopt;
-    std::vector<std::vector<Weighted>> columns(rows->of.front().size());
-    for (const auto& row : rows->of) {
-        for (std::size_t i = 0; i < columns.size(); ++i) columns[i].push_back(row[i]);
-    }
-    for (auto& column : columns) column = through.controls(std::move(column));
+    std::optional<SideNet> net = netThrough(parts, through);
+    if (!net) return std::nullopt;
     if (are([](const Reach& part) { return part.isStraight(); })) {
-        side.surface = flatThrough(columns, near);
+        side.surface = flatThrough(net->columns, near);
         if (side.surface) return side;
     }
-    side.surface = surfaceOn(columns, std::move(rows->knots), rows->degree, through);
+    side.surface =
+        surfaceOn(net->columns, std::move(net->round), {through.knots(), through.degree()});
     if (!side.surface) return std::nullopt;
     return side;
 }

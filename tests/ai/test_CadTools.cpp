@@ -648,6 +648,41 @@ TEST_F(CadToolsTest, ALoftIsSmoothOrStraight) {
     EXPECT_NEAR(volume(), smooth, 1e-9 * smooth) << "smooth where nothing is said";
 }
 
+// A loft comes to a point, sharp or rounded, and with one goes through a single sketch: a square 20
+// wide under a tip 15 up, and a round bar with half a ball at either end.
+TEST_F(CadToolsTest, ALoftComesToAPoint) {
+    const auto sketch = [this](const json& shape, double offset) {
+        return ok("create_sketch",
+                  {{"offset", offset}, {"entities", json::array({shape})}})["sketch_id"];
+    };
+    const json square =
+        sketch({{"type", "rectangle"}, {"center", {0, 0}}, {"width", 20}, {"height", 20}}, 0);
+    fails("loft", {{"sketch_ids", {square}}});
+    fails("loft", {{"sketch_ids", {square}}, {"end_point", {{"height", 0}}}});
+    fails("loft", {{"sketch_ids", {square}}, {"end_point", {{"rounded", true}}}});
+    fails("loft", {{"sketch_ids", {square}}, {"end_point", 15}});
+    fails("loft", {{"sketch_ids", json::array()}, {"end_point", {{"height", 15}}}});
+    EXPECT_EQ(document.featureTree().featureCount(), 0u);
+    ok("loft", {{"sketch_ids", {square}}, {"end_point", {{"height", 15}, {"x", 4}}}});
+    EXPECT_NEAR(volume(), 400.0 * 15.0 / 3.0, 1e-6);
+    const json listed = ok("list_features", json::object())["features"][0]["parameters"];
+    EXPECT_EQ(listed["stop"]["choice"], "At a sharp point");
+    EXPECT_EQ(listed["stopHeight"]["value"], 15);
+    EXPECT_EQ(listed["stopX"]["value"], 4);
+    EXPECT_FALSE(listed["stopHeight"].contains("in_use"));
+    EXPECT_EQ(listed["startHeight"]["in_use"], false);
+    ok("edit_feature",
+       {{"index", 0}, {"parameters", {{"stop", "At a rounded point"}, {"stopHeight", 9}}}});
+    EXPECT_NEAR(volume(), 400.0 * 9.0 * 2.0 / 3.0, 1e-6);
+    ok("delete_feature", {{"index", 0}});
+
+    const json disc{{"type", "circle"}, {"center", {0, 0}}, {"radius", 5}};
+    const json ends = {sketch(disc, 0), sketch(disc, 30)};
+    const json half{{"height", 5}, {"rounded", true}};
+    ok("loft", {{"sketch_ids", ends}, {"start_point", half}, {"end_point", half}});
+    EXPECT_NEAR(volume(), kPi * (25.0 * 30.0 + 4.0 / 3.0 * 125.0), 1e-6);
+}
+
 // Two circles 10 in radius and 40 apart, along arcs that lead 5 further out halfway: each is of the
 // radius r = (20^2 + 5^2) / (2 * 5), about a place 27.5 beyond the axis, and what is turned by it
 // is the integral of the square of how far out it is.
