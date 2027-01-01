@@ -524,6 +524,95 @@ std::optional<Form> circleOnRevolved(const Surface& s, const Frame& fr, const Ci
     return f;
 }
 
+/// Whether @p a and @p b, each clamped, are the same knots but for where they start and how long
+/// they are; with @p isBack, those of @p a from their end.
+bool areKnotsAlike(const std::vector<double>& a, const std::vector<double>& b, bool isBack) {
+    if (a.size() != b.size()) return false;
+    const double lengthA = a.back() - a.front();
+    const double lengthB = b.back() - b.front();
+    for (size_t i = 0; i < a.size(); ++i) {
+        const double from = isBack ? a.back() - a[a.size() - 1 - i] : a[i] - a.front();
+        if (!(std::abs(from / lengthA - (b[i] - b.front()) / lengthB) <= 1e-12)) return false;
+    }
+    return true;
+}
+
+/// A curve that is a side of a B-spline surface, by its control points: the line along that side,
+/// as far off as they are from the surface's own there. Nothing is searched for, which close to a
+/// pole of the surface may find a place of it that is as near and quite elsewhere. Not for a
+/// surface that closes, where two sides are one.
+std::optional<Form> sideForm(const NurbsSurface& s, const Curve3& c, double t0, double t1,
+                             double tolerance) {
+    if (c.kind() == CurveKind::Intersection || t0 == t1) return std::nullopt;
+    const auto& net = s.controlPoints();
+    const size_t rows = net.size();
+    const size_t columns = net.front().size();
+    const Vec3 from = c.evaluate(t0);
+    const Vec3 to = c.evaluate(t1);
+    std::shared_ptr<const NurbsCurve> own;
+    for (const bool isAlongU : {true, false}) {
+        if (isAlongU ? s.closedV() : s.closedU()) continue;
+        const std::vector<double>& across = isAlongU ? s.knotsV() : s.knotsU();
+        const auto degreeAcross = static_cast<size_t>(isAlongU ? s.degreeV() : s.degreeU());
+        const size_t count = isAlongU ? rows : columns;
+        for (const bool isLast : {false, true}) {
+            const size_t side = isLast ? (isAlongU ? columns : rows) - 1 : 0;
+            const auto at = [&](size_t i) { return isAlongU ? net[i][side] : net[side][i]; };
+            const auto weightAt = [&](size_t i) {
+                return isAlongU ? s.weights()[i][side] : s.weights()[side][i];
+            };
+            const bool isBack = at(0).distanceTo(to) < at(0).distanceTo(from);
+            if (!(at(0).distanceTo(isBack ? to : from) <= tolerance) ||
+                !(at(count - 1).distanceTo(isBack ? from : to) <= tolerance)) {
+                continue;
+            }
+            // The net's side is the surface's where the knots across it are clamped there.
+            const size_t end = isLast ? across.size() - 1 : 0;
+            const size_t in = isLast ? end - degreeAcross : degreeAcross;
+            if (across[end] != across[in]) continue;
+            if (!own) own = c.toNurbs(std::min(t0, t1), std::max(t0, t1));
+            if (!own || own->degree() != (isAlongU ? s.degreeU() : s.degreeV()) ||
+                own->controlPoints().size() != count) {
+                continue;
+            }
+            const bool isTurned = isBack != (t1 < t0);  // against how its points run
+            if (!areKnotsAlike(own->knots(), isAlongU ? s.knotsU() : s.knotsV(), isTurned)) {
+                continue;
+            }
+            const auto ownAt = [&](size_t i) { return isTurned ? count - 1 - i : i; };
+            // A weight that is off by some share of itself moves a place by no more than so much
+            // of how far apart the points are.
+            const double first = own->weights()[ownAt(0)] / weightAt(0);
+            double off = 0.0;
+            double uneven = 0.0;
+            double size = 0.0;
+            double reach = 0.0;
+            for (size_t i = 0; i < count; ++i) {
+                off = std::max(off, own->controlPoints()[ownAt(i)].distanceTo(at(i)));
+                uneven = std::max(uneven,
+                                  std::abs(own->weights()[ownAt(i)] / (weightAt(i) * first) - 1.0));
+                size = std::max(size, at(i).distanceTo(at(0)));
+                reach = std::max(reach, at(i).length());
+            }
+            if (!(uneven <= 1e-9)) continue;
+            const double fixed =
+                isAlongU ? (isLast ? s.vMax() : s.vMin()) : (isLast ? s.uMax() : s.uMin());
+            const double low = isAlongU ? s.uMin() : s.vMin();
+            const double high = isAlongU ? s.uMax() : s.vMax();
+            const auto place = [&](double x) { return isAlongU ? Vec2(x, fixed) : Vec2(fixed, x); };
+            Form f;
+            f.curve =
+                std::make_shared<Line2D>(place(isBack ? high : low), place(isBack ? low : high));
+            f.start = 0.0;
+            f.end = 1.0;
+            f.affine = false;
+            f.bound = off + 4.0 * uneven * size + kRounding * reach;
+            return f;
+        }
+    }
+    return std::nullopt;
+}
+
 /// The closed form @p c has on @p s, if any (still to be measured or bounded), where it may stand
 /// off it by @p limit.
 std::optional<Form> closedFormCandidate(const Surface& s, const Curve3& c, double t0, double t1,
@@ -557,7 +646,8 @@ std::optional<Form> closedFormCandidate(const Surface& s, const Curve3& c, doubl
         }
         case SurfaceKind::Nurbs:
             if (const auto* nurbs = dynamic_cast<const NurbsSurface*>(&s)) {
-                return patchForm(*nurbs, c, t0, t1);
+                if (std::optional<Form> flat = patchForm(*nurbs, c, t0, t1)) return flat;
+                return sideForm(*nurbs, c, t0, t1, tolerance);
             }
             return std::nullopt;
     }

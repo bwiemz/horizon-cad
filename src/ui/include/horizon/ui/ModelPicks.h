@@ -55,9 +55,16 @@ void checkClicked(QListWidget* list, const PickList& picks,
 /// How a feature's parameter or vector is labelled in its edit form.
 QString parameterLabel(const std::string& name);
 
-/// The edge that @p feature's parameter @p name is of, by its name, as the lists of edges have it
-/// for a tooltip; empty for a parameter that is of no one edge.
-QString edgeOfParameter(const doc::Feature& feature, const std::string& name);
+/// How one of Feature::parameterChoices() is listed there: as the form that makes the feature has
+/// it.
+QString choiceLabel(const std::string& choice);
+
+/// What is said of @p feature's parameter @p name in a tooltip, past its label: the edge that it is
+/// of, by its name, as the lists of edges have it, or where a loft's point is told from. Empty for
+/// most.
+QString parameterTip(const doc::Feature& feature, const std::string& name);
+/// The same of a loft's "startHeight", "stopX" and the like.
+QString loftPointTip(const std::string& name);
 
 /// A plane to sketch on, and how it is listed.
 struct PlaneChoice {

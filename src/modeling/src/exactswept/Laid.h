@@ -63,6 +63,9 @@ private:
 /// @p section from @p from to @p to, up to once round, which is within one of its curves.
 Reach partOf(const LoftOutline& section, double from, double to);
 
+/// @p part where all of it is at @p point, as a loft comes to that from it.
+Reach drawnTo(Reach part, const math::Vec3& point);
+
 /// The curve of @p section from @p from to @p to, as an edge runs along it.
 Stretch stretchOf(const LoftOutline& section, double from, double to);
 

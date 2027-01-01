@@ -1606,10 +1606,10 @@ a user can see. Each is several PRs.
    in a part of 500 faces takes 29 ms (30; 200 here).
 
    *What is left,* and no stage is to come for it:
-   - a twist or a change of size along a path, a loft to a point, and sections
-     with holes. Each is a feature of its own. Two were on this list and are
-     there now: a fillet whose radius changes, since 2026-12-30, and a loft along
-     guide curves, since 2026-12-31 (below);
+   - a twist or a change of size along a path, and sections with holes. Each is
+     a feature of its own. Three were on this list and are there now: a fillet
+     whose radius changes, since 2026-12-30, a loft along guide curves, since
+     2026-12-31, and a loft to a point, since 2027-01-01 (below);
    - refusals that a user would not expect: fillets of unequal radii at a
      corner, hollows that fall into two, drafts that leave a face no place.
      Each names the face or the edge, and is where the kernel grows next.
@@ -1661,6 +1661,56 @@ to 3 ms, and along four winding splines 12 ms (budgets 15 and 60).
 turns back; guides that meet, or go round in another order; and guides that turn
 the outline to nothing between two sections. The hollow of one along wild splines
 is refused where it would kink.
+
+### Lofts to a point (added 2027-01-01)
+
+`model::exact::loft` takes `LoftEnds`: a point before the first section, one past
+the last, or both, each told from the section next to it, and sharp or rounded.
+One section is enough then.
+
+- **A point is a section drawn to nothing** (`Sections`): every place of the
+  outline next to it, and every corner, is there at once. So what goes with what
+  needs no more rules, and a smooth loft goes on to a sharp point as through any
+  section. A side that comes to one is closed up there, a pole of its surface, or
+  an apex where it is a cone; the corner is one and there is no cap.
+- **A rounded one is a dome** (`Dome`), one rational patch over each side of the
+  section: a quarter of an ellipse from every place of it, so at each height the
+  outline itself, made smaller about the axis. Over a circle as wide as the dome
+  is high that is a sphere, and is one. A straight loft's leaves along the axis.
+- **A smooth loft's dome goes on from it.** The body is what it would be without
+  the rounded point. Each place of the dome sets out the way the loft comes there,
+  so that there is no crease, and turns to the tip in the plane parallel to the
+  section: by a conic where that is in the plane of the two, and by a cubic where
+  not.
+- **Guides** go through the point, all of them, and tell how the loft comes to it.
+  One that goes over it from side to side is two.
+- **Names.** What is there without the points keeps its names, so that a point can
+  be put on a part already built on. The sides to one are `/level:start` or
+  `/level:end`.
+
+*What it asked of the rest of the kernel.* Faces that meet at a tip at no angle
+are hard to tell from ones that cross there. Two sides of a dome are told by the
+walls that stand under them instead (`DomeWall`), which come as near to one another
+by the tip as anywhere else. A B-spline's normal at a pole is the limit there, where
+it was that of a place close by. An offset goes up to a pole and is flat at it, a
+corner where every face looks one way moves along that way, and the subdivision of
+two surfaces is not led by the rounding noise of a side that is no more than a
+point. With those a dome can be hollowed, its wall as thick at the tip.
+
+*Checked:* 30 kinds against closed forms, at a thousandth, one and a hundred
+thousand times the size, and through the fillets, bevels, shells, drafts, views,
+hidden lines and sections that the rest of the catalogue goes through; 150 random
+ones in the tests and 300 beside them; cuts, blends and shells one after another
+on 160 random ones against point oracles; and 130 read by OpenCASCADE, with the
+same volume, area and topology, the points on them. Hollowed domes are held to an
+integral of their own. One takes 0.1 to 2 ms (budget 20).
+
+*Refused:* a point in the plane of its section; one that the loft runs into itself
+on the way to, as a hollow deeper than what it is in; and a guide that misses it.
+Shell refuses a curved side that comes to a sharp point, what is within its wall
+ending in no point, but in an edge that crosses itself; and a dome over an outline
+that turns inwards, whose arms are as thin as you like by the tip. Draft refuses a
+side that goes over smoothly into a dome, and a curved one to a sharp point.
 
 ### The exact kernel, against its goals
 

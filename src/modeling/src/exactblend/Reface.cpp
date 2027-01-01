@@ -910,6 +910,10 @@ private:
             m_corners[c] = corner.was;
             return {};
         }
+        if (const std::optional<Vec3> top = topOf(corner, faces)) {
+            m_corners[c] = *top;
+            return {};
+        }
         std::string problem;
         std::optional<Vec3> found = placeOf(corner, faces, edges, problem);
         if (!found && !m_told.empty()) {
@@ -922,6 +926,22 @@ private:
             return {};
         }
         return comeApart(static_cast<int>(c)) ? "" : problem;
+    }
+
+    /// Where @p corner goes if all of @p faces look one way there and are moved as far along it, as
+    /// those of a dome at its top are: what they are then touches there, and tells nothing itself.
+    std::optional<Vec3> topOf(const Net::Corner& corner, const std::vector<int>& faces) const {
+        std::optional<Vec3> by;
+        for (const int f : faces) {
+            const auto known = corner.on.find(f);
+            const topo::Face* was = m_net.faces[at(f)].was;
+            const std::optional<double> far = face(f).by;
+            if (!far || was == nullptr || known == corner.on.end()) return std::nullopt;
+            const Vec3 own = was->exactSurface->normal(known->second.x, known->second.y) * *far;
+            if (!by) by = own;
+            if (!(by->distanceTo(own) <= kSmooth * std::abs(*far))) return std::nullopt;
+        }
+        return by ? std::optional<Vec3>(corner.was + *by) : std::nullopt;
     }
 
     /// Whether all of @p faces go through where @p corner was.

@@ -19,6 +19,17 @@ work, not "post-1.0".
 
 ## Unreleased — Toward a beta
 
+- **Lofts that end at a point.** A spire, a nose cone or a cap with a round end: in
+  the Loft form, set **Starts** or **Ends** to a sharp or a rounded point, and say
+  how high it is and how far aside. One sketch is enough then. A height below 0
+  makes a hollow, like the dimple under a bottle. Any loft can be given a point, or
+  have it taken off, in its Edit form, which shows only the sizes that apply. The
+  assistant makes such lofts too.
+- **A straight loft can turn back into itself.** One that goes up the outside of a
+  cup and down its inside is made now; it was refused.
+- **Domes can be hollowed.** Shell keeps the wall as thick at the top as anywhere.
+- **The Edit form speaks your language throughout.** The names of its choices, such
+  as how far a hole goes, were always in English.
 - **Lofts along guide curves.** Draw the outline of a bottle or the edge of a hull
   as a sketch, check it under **Along guide curves** in the Loft form, and the
   sides go along it from the first section to the last. One guide moves the

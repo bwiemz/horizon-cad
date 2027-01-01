@@ -465,14 +465,15 @@ inline double volumeThrough(const std::vector<Sheet>& sheets) {
 
 /// How many faces of each kind a solid has, its two ends apart.
 struct Faces {
-    int flat = 0, cylinders = 0, cones = 0, rings = 0, splines = 0;
+    int flat = 0, cylinders = 0, cones = 0, rings = 0, splines = 0, balls = 0;
 
     bool operator==(const Faces&) const = default;
 };
 
 inline std::ostream& operator<<(std::ostream& out, const Faces& faces) {
     return out << faces.flat << " flat, " << faces.cylinders << " cylinders, " << faces.cones
-               << " cones, " << faces.rings << " rings, " << faces.splines << " splines";
+               << " cones, " << faces.rings << " rings, " << faces.splines << " splines, "
+               << faces.balls << " balls";
 }
 
 struct LoftCase {

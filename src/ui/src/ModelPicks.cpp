@@ -147,6 +147,14 @@ QString parameterLabel(const std::string& name) {
         {"extent", QT_TRANSLATE_NOOP("hz::ui::MainWindow", "Goes")},
         {"upToFace", QT_TRANSLATE_NOOP("hz::ui::MainWindow", "Up to face")},
         {"between", QT_TRANSLATE_NOOP("hz::ui::MainWindow", "Between sections")},
+        {"start", QT_TRANSLATE_NOOP("hz::ui::MainWindow", "Starts")},
+        {"startHeight", QT_TRANSLATE_NOOP("hz::ui::MainWindow", "Starting point's height")},
+        {"startX", QT_TRANSLATE_NOOP("hz::ui::MainWindow", "Starting point aside, x")},
+        {"startY", QT_TRANSLATE_NOOP("hz::ui::MainWindow", "Starting point aside, y")},
+        {"stop", QT_TRANSLATE_NOOP("hz::ui::MainWindow", "Ends")},
+        {"stopHeight", QT_TRANSLATE_NOOP("hz::ui::MainWindow", "End point's height")},
+        {"stopX", QT_TRANSLATE_NOOP("hz::ui::MainWindow", "End point aside, x")},
+        {"stopY", QT_TRANSLATE_NOOP("hz::ui::MainWindow", "End point aside, y")},
         {"count", QT_TRANSLATE_NOOP("hz::ui::MainWindow", "Count")},
         {"spacing", QT_TRANSLATE_NOOP("hz::ui::MainWindow", "Spacing")},
         {"count2", QT_TRANSLATE_NOOP("hz::ui::MainWindow", "Count, second direction")},
@@ -202,13 +210,42 @@ QString parameterLabel(const std::string& name) {
         .arg(edge, step);
 }
 
-QString edgeOfParameter(const doc::Feature& feature, const std::string& name) {
+QString choiceLabel(const std::string& choice) {
+    // The others are there by PartCommands' own forms, which list them too.
+    [[maybe_unused]] static constexpr const char* kSides[] = {
+        QT_TRANSLATE_NOOP("hz::ui::PartCommands", "Left"),
+        QT_TRANSLATE_NOOP("hz::ui::PartCommands", "Right")};
+    return QCoreApplication::translate("hz::ui::PartCommands", choice.c_str());
+}
+
+QString parameterTip(const doc::Feature& feature, const std::string& name) {
+    if (dynamic_cast<const doc::LoftFeature*>(&feature) != nullptr) return loftPointTip(name);
     const auto* fillet = dynamic_cast<const doc::FilletFeature*>(&feature);
     std::smatch found;
     if (fillet == nullptr || !std::regex_match(name, found, radiusAlong())) return {};
     const std::size_t number = std::stoul(found[1]);
     if (number < 1 || number > fillet->changing().size()) return {};
     return QString::fromStdString(fillet->changing()[number - 1].edge.tag());
+}
+
+QString loftPointTip(const std::string& name) {
+    if (name == "startHeight" || name == "stopHeight") {
+        return said(QT_TRANSLATE_NOOP(
+            "hz::ui::MainWindow",
+            "How far past the section the point is, the way the loft goes. Below 0 it is back "
+            "the other way, which makes a hollow"));
+    }
+    if (name == "startX" || name == "stopX") {
+        return said(QT_TRANSLATE_NOOP("hz::ui::MainWindow",
+                                      "How far along the sketch's x axis the point is from over "
+                                      "the middle of the section's outline"));
+    }
+    if (name == "startY" || name == "stopY") {
+        return said(QT_TRANSLATE_NOOP("hz::ui::MainWindow",
+                                      "How far along the sketch's y axis the point is from over "
+                                      "the middle of the section's outline"));
+    }
+    return {};
 }
 
 std::vector<PlaneChoice> planarFacesOf(const topo::Solid& solid) {

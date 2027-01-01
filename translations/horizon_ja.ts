@@ -3805,12 +3805,12 @@ begin building your part.</source>
     </message>
     <message>
         <location line="+31"/>
-        <location line="+150"/>
+        <location line="+187"/>
         <source>facing %1 at %2</source>
         <translation type="unfinished">%1 向き、位置 %2</translation>
     </message>
     <message>
-        <location line="-129"/>
+        <location line="-166"/>
         <source>a curved face of %1 facets, around %2</source>
         <translation type="unfinished">%1 個のファセットからなる曲面 (中心 %2)</translation>
     </message>
@@ -3877,6 +3877,46 @@ begin building your part.</source>
         <location line="+1"/>
         <source>Between sections</source>
         <translation type="unfinished">断面間</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Starts</source>
+        <translation type="unfinished">開始</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Starting point&apos;s height</source>
+        <translation type="unfinished">開始点の高さ</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Starting point aside, x</source>
+        <translation type="unfinished">開始点のずれ、x</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Starting point aside, y</source>
+        <translation type="unfinished">開始点のずれ、y</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Ends</source>
+        <translation type="unfinished">終了</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>End point&apos;s height</source>
+        <translation type="unfinished">終了点の高さ</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>End point aside, x</source>
+        <translation type="unfinished">終了点のずれ、x</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>End point aside, y</source>
+        <translation type="unfinished">終了点のずれ、y</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -4062,6 +4102,21 @@ begin building your part.</source>
         <location line="+3"/>
         <source>Radius at place %2 on edge %1</source>
         <translation type="unfinished">エッジ %1 の位置 %2 の半径</translation>
+    </message>
+    <message>
+        <location line="+24"/>
+        <source>How far past the section the point is, the way the loft goes. Below 0 it is back the other way, which makes a hollow</source>
+        <translation type="unfinished">ロフトの進む向きに、点が断面からどれだけ先にあるか。0 より小さいと逆向きになり、くぼみができます</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>How far along the sketch&apos;s x axis the point is from over the middle of the section&apos;s outline</source>
+        <translation type="unfinished">断面の輪郭の中央の真上から、スケッチの x 軸に沿って点がどれだけずれているか</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>How far along the sketch&apos;s y axis the point is from over the middle of the section&apos;s outline</source>
+        <translation type="unfinished">断面の輪郭の中央の真上から、スケッチの y 軸に沿って点がどれだけずれているか</translation>
     </message>
     <message>
         <location filename="../src/ui/src/MainWindow.cpp" line="-855"/>
@@ -5605,13 +5660,13 @@ begin building your part.</source>
         <location line="+281"/>
         <location line="+298"/>
         <location line="+938"/>
-        <location line="+606"/>
+        <location line="+627"/>
         <location line="+13"/>
         <source>Ready</source>
         <translation type="unfinished">準備完了</translation>
     </message>
     <message>
-        <location line="-3384"/>
+        <location line="-3405"/>
         <source>Cancel</source>
         <translation type="unfinished">キャンセル</translation>
     </message>
@@ -5632,12 +5687,12 @@ begin building your part.</source>
     </message>
     <message>
         <location line="+18"/>
-        <location line="+3019"/>
+        <location line="+3040"/>
         <source>None</source>
         <translation type="unfinished">なし</translation>
     </message>
     <message>
-        <location line="-3013"/>
+        <location line="-3034"/>
         <source>%1 selected</source>
         <translation>%1 個選択</translation>
     </message>
@@ -6223,7 +6278,7 @@ begin building your part.</source>
 </translation>
     </message>
     <message>
-        <location line="+364"/>
+        <location line="+385"/>
         <source>y:</source>
         <translation type="unfinished">y:</translation>
     </message>
@@ -6233,7 +6288,7 @@ begin building your part.</source>
         <translation type="unfinished">z:</translation>
     </message>
     <message>
-        <location line="-742"/>
+        <location line="-763"/>
         <source>An assembly has no sketches: sketch in a part</source>
         <translation type="unfinished">アセンブリにはスケッチがありません。部品でスケッチしてください</translation>
     </message>
@@ -6622,7 +6677,7 @@ Mass: %1 g</source>
         <translation type="unfinished">%1 の編集</translation>
     </message>
     <message>
-        <location line="+113"/>
+        <location line="+134"/>
         <source>+X</source>
         <translation type="unfinished">+X</translation>
     </message>
@@ -6703,7 +6758,7 @@ Mass: %1 g</source>
         <translation type="unfinished">再構築をキャンセルしました: モデルは直前の変更前の状態です。</translation>
     </message>
     <message>
-        <location line="-3400"/>
+        <location line="-3421"/>
         <source>0 selected</source>
         <translation>0 個選択</translation>
     </message>
@@ -6772,20 +6827,20 @@ Mass: %1 g</source>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+276"/>
+        <location line="+328"/>
         <location line="+13"/>
         <source>y:</source>
         <translation type="unfinished">y:</translation>
     </message>
     <message>
-        <location line="-288"/>
-        <location line="+276"/>
+        <location line="-340"/>
+        <location line="+328"/>
         <location line="+13"/>
         <source>z:</source>
         <translation type="unfinished">z:</translation>
     </message>
     <message>
-        <location line="-287"/>
+        <location line="-339"/>
         <source>Standing along:</source>
         <translation type="unfinished">軸方向:</translation>
     </message>
@@ -6817,12 +6872,12 @@ Mass: %1 g</source>
     <message>
         <location line="+0"/>
         <location line="+7"/>
-        <location line="+483"/>
+        <location line="+535"/>
         <source>Radius:</source>
         <translation type="unfinished">半径:</translation>
     </message>
     <message>
-        <location line="-490"/>
+        <location line="-542"/>
         <location line="+17"/>
         <source>Height:</source>
         <translation type="unfinished">高さ:</translation>
@@ -6868,23 +6923,18 @@ Mass: %1 g</source>
         <translation type="unfinished">プロファイル %1</translation>
     </message>
     <message>
-        <location line="+19"/>
+        <location line="+57"/>
         <source>on the plane through %1</source>
         <translation type="unfinished">%1 を通る平面上</translation>
     </message>
     <message>
-        <location line="+6"/>
-        <source>A loft joins two or more sketches: make them first</source>
-        <translation type="unfinished">ロフトは 2 つ以上のスケッチをつなぎます。先にスケッチを作成してください</translation>
-    </message>
-    <message>
-        <location line="+3"/>
-        <location line="+42"/>
+        <location line="+10"/>
+        <location line="+55"/>
         <source>Loft</source>
         <translation type="unfinished">ロフト</translation>
     </message>
     <message>
-        <location line="-41"/>
+        <location line="-54"/>
         <source>Sections, in order:</source>
         <translation type="unfinished">断面 (順番どおり):</translation>
     </message>
@@ -6899,7 +6949,7 @@ Mass: %1 g</source>
         <translation type="unfinished">側面が沿う曲線のスケッチ: それぞれが最初から最後まで、すべての断面の輪郭に接します</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="+8"/>
         <source>Between sections:</source>
         <translation type="unfinished">断面間:</translation>
     </message>
@@ -6914,9 +6964,34 @@ Mass: %1 g</source>
         <translation type="unfinished">断面間は直線</translation>
     </message>
     <message>
-        <location line="+9"/>
-        <source>Loft not added: choose two sections or more</source>
-        <translation type="unfinished">ロフトは追加されませんでした: 断面を 2 つ以上選択してください</translation>
+        <location line="-18"/>
+        <source>A loft joins two or more sketches, or one and a point: make them first</source>
+        <translation type="unfinished">ロフトは 2 つ以上のスケッチ、または 1 つのスケッチと点をつなぎます。先にスケッチを作成してください</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>At a sharp point</source>
+        <translation type="unfinished">とがった点で</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>At a rounded point</source>
+        <translation type="unfinished">丸みのある点で</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>At the first section</source>
+        <translation type="unfinished">最初の断面で</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>At the last section</source>
+        <translation type="unfinished">最後の断面で</translation>
+    </message>
+    <message>
+        <location line="+24"/>
+        <source>Loft not added: choose two sections or more, or one and a point it goes to</source>
+        <translation type="unfinished">ロフトは追加されませんでした: 断面を 2 つ以上、または断面 1 つと行き先の点を選択してください</translation>
     </message>
     <message>
         <location line="+11"/>
@@ -6924,7 +6999,7 @@ Mass: %1 g</source>
         <translation type="unfinished">ロフトは追加されませんでした: %1 が断面とガイドの両方に選択されています</translation>
     </message>
     <message>
-        <location line="+24"/>
+        <location line="+23"/>
         <source>A sweep takes a profile sketch along a path sketch: make them first</source>
         <translation type="unfinished">スイープはプロファイル スケッチをパス スケッチに沿って移動します。先にスケッチを作成してください</translation>
     </message>
@@ -7493,6 +7568,16 @@ Mass: %1 g</source>
         <location line="+34"/>
         <source>%1: &quot;%2&quot; cannot take that value</source>
         <translation type="unfinished">%1: &quot;%2&quot; にその値は指定できません</translation>
+    </message>
+    <message>
+        <location filename="../src/ui/src/ModelPicks.cpp" line="-28"/>
+        <source>Left</source>
+        <translation type="unfinished">左</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Right</source>
+        <translation type="unfinished">右</translation>
     </message>
 </context>
 <context>

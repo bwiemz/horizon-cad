@@ -41,6 +41,12 @@ struct SteeredSides {
 /// and them then is shared out along it, all of it at each guide and evenly from one to the next,
 /// so that a line between two corners stays one.
 ///
+/// Where the span starts or ends at a point, the outline there is that of the section next to it,
+/// as large, and it is the guides that bring it to nothing. They all go through the point, so what
+/// is told by two or by three does, and what is left to share out is nothing there. What isn't told
+/// so, as where there is one guide, is made larger or smaller about the middle of the outline, by
+/// as much as suits them best.
+///
 /// The sides hold the sections, and stand off what that is between them by a fraction of
 /// @p tolerance at most. Each guide is to be where a side starts, or run along one evenly
 /// (strayFrom()).

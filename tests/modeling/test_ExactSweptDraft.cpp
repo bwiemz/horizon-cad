@@ -33,6 +33,8 @@ const std::string kSmooth = "goes over smoothly into";
 /// The sides turn away from one another at a corner where they are all but one.
 const std::string kParts = "no place left";
 const std::string kApart = "do not meet at one point any more";
+/// A curved side that comes to a sharp point, and is no cone about the way it is pulled.
+const std::string kPoint = "cannot lean so: it comes to a point";
 
 /// Those with sides that do not lean, and what is said of them.
 const std::map<std::string, std::string> kRefused = {
@@ -59,6 +61,12 @@ const std::map<std::string, std::string> kRefused = {
     {"a pipe round a bend along one", kEnds},
     {"a pipe round a bend between two", kEnds},
     {"a vase through three, straight", kParts},
+    {"a cone that leans", kPoint},
+    {"a smooth nose", kPoint},
+    {"a tip over a rounded plate", kSmooth},
+    {"a cone cut off that goes on round", kSmooth},
+    {"a pin with a round end", kSmooth},
+    {"a pin with a round end, smooth", kSmooth},
 };
 
 class ExactSweptDraft : public ::testing::TestWithParam<std::size_t> {};

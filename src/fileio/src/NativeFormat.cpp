@@ -140,7 +140,9 @@ static std::string dumpJson(const json& root, int indent) {
 /// faces are drawn, and no longer what they are cut into: a count of a part of 35 or older that is
 /// under what every part is drawn with is that when it is read. An older build would cut them so.
 /// A fillet says the radii along those of its edges that have not the same all along, "changing",
-/// and by the faces about each which way they go: an older build would round them with the one.
+/// and by the faces about each which way they go: an older build would round them with the one. A
+/// loft says what it goes along, "guideSketchIds", and the points past its sections that it starts
+/// and ends at, "startPoint" and "endPoint": an older build would leave them out.
 static constexpr int kFormatVersion = kPartFormat;
 
 /// How a file says @p age of the names it keeps, one from before.
@@ -172,6 +174,20 @@ static doc::NameAge nameAgeFromJson(const json& obj, const char* key) {
     return format > static_cast<std::uint64_t>(kLastFormatLoftedInFacets)
                ? doc::NameAge::Now
                : nameAgeOf(static_cast<int>(format));
+}
+
+/// A point that a loft starts or ends at, and the other way round.
+static json pointToJson(const model::LoftPoint& point) {
+    return {{"height", point.height},
+            {"aside", {point.aside.x, point.aside.y}},
+            {"rounded", point.isRounded}};
+}
+
+static model::LoftPoint pointFrom(const json& kept) {
+    const json& aside = kept.at("aside");
+    return {kept.at("height").get<double>(),
+            {aside.at(0).get<double>(), aside.at(1).get<double>()},
+            kept.at("rounded").get<bool>()};
 }
 
 /// A sketch's plane: its origin, normal and x axis.
@@ -942,6 +958,9 @@ static json buildDocumentRoot(const doc::Document& doc, bool includeTessellation
             }
             fObj["between"] =
                 loft->between() == model::exact::Between::Smooth ? "smooth" : "straight";
+            const model::LoftEnds ends = loft->ends();
+            if (ends.start) fObj["startPoint"] = pointToJson(*ends.start);
+            if (ends.end) fObj["endPoint"] = pointToJson(*ends.end);
         } else if (const auto* sweep = dynamic_cast<const doc::SweepFeature*>(feat)) {
             fObj["type"] = "sweep";
             if (sweep->profile()) fObj["sketchId"] = sweep->profile()->id();
@@ -1757,10 +1776,16 @@ static bool loadDocumentRoot(const json& root, int fileVersion, doc::Document& d
                             if (sk) sections.push_back(sk);
                         }
                     }
-                    if (sections.size() < 2) {
-                        throw std::invalid_argument("it needs two or more section sketches, and " +
-                                                    std::to_string(sections.size()) +
-                                                    " could be found");
+                    model::LoftEnds ends;
+                    if (fObj.contains("startPoint")) ends.start = pointFrom(fObj.at("startPoint"));
+                    if (fObj.contains("endPoint")) ends.end = pointFrom(fObj.at("endPoint"));
+                    // One will do with a point at either end.
+                    const std::size_t least = ends.start || ends.end ? 1 : 2;
+                    if (sections.size() < least) {
+                        throw std::invalid_argument(
+                            std::string("it needs ") + (least == 1 ? "a" : "two or more") +
+                            " section " + (least == 1 ? "sketch" : "sketches") + ", and " +
+                            std::to_string(sections.size()) + " could be found");
                     }
                     // Without one of its guides it would be of another shape.
                     std::vector<std::shared_ptr<doc::Sketch>> guides;
@@ -1785,6 +1810,7 @@ static bool loadDocumentRoot(const json& root, int fileVersion, doc::Document& d
                     }
                     feat->setBetween(between == "smooth" ? model::exact::Between::Smooth
                                                          : model::exact::Between::Straight);
+                    feat->setEnds(ends);
                     feat->restoreFeatureID(persistedId);
                     addLoaded(std::move(feat));
                     continue;

@@ -4,7 +4,8 @@
 // hollowed, for tools/interop/occt_shells.py, or what they are with their sides leaning, for
 // tools/interop/occt_drafts.py, and lofts and sweeps for tools/interop/occt_swept.py:
 //
-//   hz_boolean_cases <work dir> [pairs] [blends] [shells] [drafts] [lofts] [sweeps]
+//   hz_boolean_cases <work dir> [pairs] [blends] [shells] [drafts] [lofts] [sweeps] [guided]
+//                    [pointed]
 //
 // Half of the pairs are turned and placed at random, half stand on round numbers, flush, touching
 // and about one axis as models are. After them come brackets as a part's features make them, each
@@ -48,6 +49,8 @@
 #include "ExactDraftOracle.h"
 #include "ExactGuideCases.h"
 #include "ExactGuideRandom.h"
+#include "ExactPointCases.h"
+#include "ExactPointRandom.h"
 #include "ExactShapes.h"
 #include "ExactShellCases.h"
 #include "ExactShellOracle.h"
@@ -513,6 +516,69 @@ nlohmann::json guidedOf(const std::string& name, const hz::swept_cases::GuidedCa
             {"guides", guides}, {"after", volume},  {"result", std::move(result)}};
 }
 
+/// A loft that starts or ends at a point, which are where @p start and @p end are; of the
+/// catalogue, or @p isRandom.
+struct Pointed {
+    std::vector<hz::model::LoftSection> sections;
+    hz::model::LoftEnds ends;
+    std::vector<hz::model::LoftGuide> guides;
+    exact::Between between;
+    std::optional<double> volume;
+    std::optional<Vec3> start, end;
+};
+
+nlohmann::json pointedOf(const std::string& name, const Pointed& one, const fs::path& file) {
+    std::string why;
+    const Swept made(exact::loft(one.sections, one.ends, one.guides, one.between, "loft", &why),
+                     why);
+    nlohmann::json sections = nlohmann::json::array();
+    for (const hz::model::LoftSection& each : one.sections) {
+        sections.push_back(drawn({each.profile}, each.plane));
+    }
+    nlohmann::json guides = nlohmann::json::array();
+    for (const hz::model::LoftGuide& each : one.guides) {
+        guides.push_back(drawn({each.path}, each.plane));
+    }
+    nlohmann::json result = resultOf(made, file);
+    const double volume = one.volume ? *one.volume : result.value("volume", 0.0);
+    nlohmann::json all = {{"name", name},
+                          {"kind", one.guides.empty() ? "loft" : "guided"},
+                          {"sections", sections},
+                          {"guides", guides},
+                          {"smooth", one.between == exact::Between::Smooth},
+                          {"after", volume},
+                          {"result", std::move(result)}};
+    const auto add = [&](const char* which, const auto& point, const auto& at) {
+        if (point) all[which] = {{"at", asJson(*at)}, {"rounded", point->isRounded}};
+    };
+    add("start", one.ends.start, one.start);
+    add("end", one.ends.end, one.end);
+    return all;
+}
+
+/// Where the points of @p one are, whose sections are all parallel: over the middles of the first
+/// and the last, and aside from there.
+Pointed pointedFrom(const hz::swept_cases::PointedCase& one) {
+    using namespace hz::swept_cases;
+    Pointed all{one.sections, one.ends, one.guides, one.between, one.volume, {}, {}};
+    const Vec3& normal = one.sections.front().plane.normal();
+    const auto heightOf = [&](std::size_t k) { return one.sections[k].plane.origin().dot(normal); };
+    const auto place = [&](const LoftPoint& point, std::size_t k, std::size_t next, double way) {
+        const hz::draft::SketchPlane& plane = one.sections[k].plane;
+        const bool goesDown = one.sections.size() > 1 && way * (heightOf(next) - heightOf(k)) > 0.0;
+        const auto& outline = one.sections[k].profile;
+        const auto* circle = dynamic_cast<const hz::draft::DraftCircle*>(outline.front().get());
+        const Vec3 middle = circle != nullptr ? plane.localToWorld(circle->center())
+                                              : outlinedBy(runsOf(outline, plane), normal).middle;
+        return middle + plane.xAxis() * point.aside.x + plane.yAxis() * point.aside.y +
+               normal * (way * (goesDown ? -1.0 : 1.0) * point.height);
+    };
+    const std::size_t last = one.sections.size() - 1;
+    if (one.ends.start) all.start = place(*one.ends.start, 0, 1, -1.0);
+    if (one.ends.end) all.end = place(*one.ends.end, last, last - 1, 1.0);
+    return all;
+}
+
 nlohmann::json sweepOf(const std::string& name, const hz::swept_cases::SweepCase& one,
                        const fs::path& file) {
     std::string why;
@@ -530,10 +596,10 @@ nlohmann::json sweepOf(const std::string& name, const hz::swept_cases::SweepCase
             {"result", resultOf(made, file)}};
 }
 
-/// The catalogue of lofts, along guides too, and sweeps, and as many random ones as are asked for
-/// that Horizon CAD makes, written to swept.json and its files; how many there are.
+/// The catalogue of lofts, along guides and to points too, and sweeps, and as many random ones as
+/// are asked for that Horizon CAD makes, written to swept.json and its files; how many there are.
 std::size_t writeSwept(const fs::path& work, std::size_t lofts, std::size_t sweeps,
-                       std::size_t guided) {
+                       std::size_t guided, std::size_t toPoints) {
     using namespace hz::swept_cases;
     nlohmann::json all = nlohmann::json::array();
     const auto file = [&] { return work / ("swept-" + std::to_string(all.size()) + ".step"); };
@@ -545,6 +611,9 @@ std::size_t writeSwept(const fs::path& work, std::size_t lofts, std::size_t swee
     }
     for (const GuidedCase& one : guidedLofts()) {
         all.push_back(guidedOf(one.name, one, false, file()));
+    }
+    for (const PointedCase& one : pointedLofts()) {
+        all.push_back(pointedOf(one.name, pointedFrom(one), file()));
     }
     const auto addRandom = [&](const std::string& what, std::size_t count, const auto& makes) {
         std::size_t written = 0;
@@ -570,6 +639,13 @@ std::size_t writeSwept(const fs::path& work, std::size_t lofts, std::size_t swee
         const double wild = real(rng, 0, 0.5);
         return guidedOf(name, randomGuided(rng, wild), true, file());
     });
+    addRandom("pointed", toPoints, [&](const std::string& name, unsigned seed) {
+        std::mt19937 rng(seed);
+        const PointedLoft one = randomPointed(rng, real(rng, 0, 1));
+        return pointedOf(name,
+                         {one.sections, one.ends, {}, one.between, one.volume, one.start, one.end},
+                         file());
+    });
     const std::size_t count = all.size();
     std::ofstream(work / "swept.json") << nlohmann::json{{"swept", all}}.dump(2) << "\n";
     return count;
@@ -583,10 +659,10 @@ std::size_t countOf(int argc, char* argv[], int at, int otherwise) {
 }  // namespace
 
 int main(int argc, char* argv[]) {
-    if (argc < 2 || argc > 9) {
+    if (argc < 2 || argc > 10) {
         std::fprintf(stderr,
                      "usage: hz_boolean_cases <work dir> [pairs] [blends] [shells] [drafts] "
-                     "[lofts] [sweeps] [guided]\n");
+                     "[lofts] [sweeps] [guided] [pointed]\n");
         return 2;
     }
     try {
@@ -627,7 +703,7 @@ int main(int argc, char* argv[]) {
         const std::size_t drafts = writeDrafts(work, countOf(argc, argv, 5, 200));
         const std::size_t swept =
             writeSwept(work, countOf(argc, argv, 6, 150), countOf(argc, argv, 7, 150),
-                       countOf(argc, argv, 8, 60));
+                       countOf(argc, argv, 8, 60), countOf(argc, argv, 9, 100));
         std::printf(
             "wrote %zu pairs, %zu blends, %zu shells, %zu drafts and %zu lofts and sweeps to %s\n",
             cases.size(), blends, shells, drafts, swept, work.string().c_str());

@@ -809,6 +809,41 @@ TEST(NurbsSurfaceTest, ExactDerivativesAgreeWithTheSurface) {
     }
 }
 
+// Over a dome's tip, which its sides come to round, the normal is the tip's own to rounding: not
+// what it is a step beside that, which an offset made of it would be off by.
+TEST(NurbsSurfaceTest, TheNormalAtAPoleIsTheTipsOwn) {
+    const double w = std::sqrt(0.5);
+    const Vec3 tip(1.0, 2.0, 7.0), by(1.0, 2.0, 7.0);
+    // A quarter of a leaning egg: its foot a quarter circle, each side a conic that leaves the foot
+    // along @c by and comes flat to the tip.
+    std::vector<std::vector<Vec3>> points;
+    std::vector<std::vector<double>> weights;
+    for (const auto& [foot, weight] : {std::pair{Vec3(3, 0, 0), 1.0}, std::pair{Vec3(3, 3, 0), w},
+                                       std::pair{Vec3(0, 3, 0), 1.0}}) {
+        points.push_back({foot, foot + by, tip});
+        weights.push_back({weight, weight * w, weight});
+    }
+    const std::vector<double> knots{0, 0, 0, 1, 1, 1};
+    const NurbsSurface up(points, weights, knots, knots, 2, 2);
+    for (auto& row : points) std::reverse(row.begin(), row.end());
+    for (auto& row : weights) std::reverse(row.begin(), row.end());
+    const NurbsSurface down(points, weights, knots, knots, 2, 2);
+    std::vector<std::vector<Vec3>> turned(3, std::vector<Vec3>(3));
+    std::vector<std::vector<double>> with(3, std::vector<double>(3));
+    for (std::size_t i = 0; i < 3; ++i) {
+        for (std::size_t j = 0; j < 3; ++j) {
+            turned[j][i] = points[i][j];
+            with[j][i] = weights[i][j];
+        }
+    }
+    const NurbsSurface across(turned, with, knots, knots, 2, 2);
+    for (const double t : {0.0, 0.2, 0.5, 0.9, 1.0}) {
+        EXPECT_LT(up.normal(t, 1.0).distanceTo({0, 0, 1}), 1e-14) << t;
+        EXPECT_LT(down.normal(t, 0.0).distanceTo({0, 0, -1}), 1e-14) << t;
+        EXPECT_LT(across.normal(0.0, t).distanceTo({0, 0, 1}), 1e-14) << t;
+    }
+}
+
 // Where the surface comes to a point (a sphere's poles, a cone's apex) its
 // tangents vanish or are parallel, and its normal is the one it comes to:
 // the normal just beside the point, whichever way that faces. Not a fixed +Z,

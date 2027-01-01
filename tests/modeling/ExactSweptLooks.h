@@ -40,6 +40,9 @@ inline Faces sidesOf(const topo::Solid& solid) {
             case geo::SurfaceKind::Torus:
                 ++found.rings;
                 break;
+            case geo::SurfaceKind::Sphere:
+                ++found.balls;
+                break;
             default:
                 ++found.splines;
         }

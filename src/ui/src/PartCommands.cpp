@@ -195,6 +195,44 @@ std::shared_ptr<doc::Sketch> PartCommands::resolveProfileSketch(bool& createdWra
     return sketch;
 }
 
+namespace {
+
+/// What a loft starts or ends at: a section, or a point past it.
+struct LoftEndFields {
+    /// Named as the loft's parameters are, @p which or with what it is after that; @p choices are
+    /// what it may be at: the section, a sharp point and a rounded one.
+    LoftEndFields(FeatureForm& form, const std::string& which, const QStringList& choices)
+        : at(form.choice(QString::fromStdString(which), parameterLabel(which) + QLatin1Char(':'),
+                         choices)),
+          height(length(form, which + "Height", 10.0)),
+          x(length(form, which + "X", 0.0)),
+          y(length(form, which + "Y", 0.0)) {}
+
+    bool isPoint() const { return at->currentIndex() > 0; }
+    std::optional<model::LoftPoint> point() const {
+        if (!isPoint()) return std::nullopt;
+        return model::LoftPoint{height->value(), {x->value(), y->value()}, at->currentIndex() == 2};
+    }
+    void showThoseUsed(FeatureForm& form) const {
+        for (QWidget* field : {height, x, y}) form.setShown(field, isPoint());
+    }
+
+    QComboBox* at;
+    QuantitySpinBox* height;
+    QuantitySpinBox* x;
+    QuantitySpinBox* y;
+
+private:
+    static QuantitySpinBox* length(FeatureForm& form, const std::string& name, double value) {
+        auto* field = form.length(QString::fromStdString(name),
+                                  parameterLabel(name) + QLatin1Char(':'), value, -1e9, 1e9, 4);
+        field->setToolTip(loftPointTip(name));
+        return field;
+    }
+};
+
+}  // namespace
+
 void PartCommands::onLoft() {
     if (m_host.currentAssembly()) return;
     if (part().editedSketch()) m_host.finishSketch();
@@ -213,8 +251,9 @@ void PartCommands::onLoft() {
         open.push_back(sketch);
         openItems.push_back(items.back());
     }
-    if (drawn.size() < 2) {
-        m_host.showStatus(tr("A loft joins two or more sketches: make them first"));
+    if (drawn.empty()) {
+        m_host.showStatus(
+            tr("A loft joins two or more sketches, or one and a point: make them first"));
         return;
     }
     FeatureForm form(m_host.dialogParent(), tr("Loft"), part().lengthUnit());
@@ -226,20 +265,34 @@ void PartCommands::onLoft() {
             tr("Sketches of curves for the sides to follow: each touches the outline of every "
                "section, from the first to the last"));
     }
-    // Through two sections there is one way to go.
-    QComboBox* between = nullptr;
-    if (drawn.size() > 2) {
-        between = form.choice(QStringLiteral("between"), tr("Between sections:"),
-                              {tr("Smooth"), tr("Straight between sections")});
-    }
+    const QString sharp = tr("At a sharp point");
+    const QString rounded = tr("At a rounded point");
+    const LoftEndFields start(form, "start", {tr("At the first section"), sharp, rounded});
+    const LoftEndFields stop(form, "stop", {tr("At the last section"), sharp, rounded});
+    // Through two sections and no point, or one and a point, there is one way to go.
+    auto* between = form.choice(QStringLiteral("between"), tr("Between sections:"),
+                                {tr("Smooth"), tr("Straight between sections")});
+    const auto showThoseUsed = [&] {
+        start.showThoseUsed(form);
+        stop.showThoseUsed(form);
+        form.setShown(between, FeatureForm::checkedRows(list).size() + (start.isPoint() ? 1 : 0) +
+                                       (stop.isPoint() ? 1 : 0) >
+                                   2);
+    };
+    showThoseUsed();
+    connect(start.at, &QComboBox::currentIndexChanged, &form.dialog(), showThoseUsed);
+    connect(stop.at, &QComboBox::currentIndexChanged, &form.dialog(), showThoseUsed);
+    connect(list, &QListWidget::itemChanged, &form.dialog(), showThoseUsed);
     auto* result = form.operationChoice(proposedOperation());
     if (!form.exec()) return;
+    const model::LoftEnds ends{start.point(), stop.point()};
     std::vector<std::shared_ptr<doc::Sketch>> sections;
     for (const int row : FeatureForm::checkedRows(list)) {
         sections.push_back(drawn[static_cast<size_t>(row)]);
     }
-    if (sections.size() < 2) {
-        m_host.showStatus(tr("Loft not added: choose two sections or more"));
+    if (sections.empty() || (sections.size() < 2 && !ends.start && !ends.end)) {
+        m_host.showStatus(
+            tr("Loft not added: choose two sections or more, or one and a point it goes to"));
         return;
     }
     std::vector<std::shared_ptr<doc::Sketch>> guides;
@@ -255,9 +308,8 @@ void PartCommands::onLoft() {
         return;
     }
     auto feature = std::make_unique<doc::LoftFeature>(std::move(sections), std::move(guides));
-    if (between != nullptr && between->currentIndex() == 1) {
-        feature->setBetween(model::exact::Between::Straight);
-    }
+    if (between->currentIndex() == 1) feature->setBetween(model::exact::Between::Straight);
+    feature->setEnds(ends);
     feature->setOperation(FeatureForm::operation(result));
     m_host.addFeature(std::move(feature), tr("Loft"));
 }

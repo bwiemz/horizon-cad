@@ -16,6 +16,12 @@ namespace hz::model::exact {
 bool meetOnlyAt(const std::vector<const topo::Edge*>& edges, const FaceDomain& a,
                 const FaceDomain& b, double margin);
 
+/// Whether the faces @p a and @p b, which are of one dome over a flat outline, meet nowhere but at
+/// its tip and at @p edges, up to two of them, which are all that there are between them. False may
+/// only mean that it was not found so, or that they are of no such dome.
+bool meetOnlyAtTip(const std::vector<const topo::Edge*>& edges, const FaceDomain& a,
+                   const FaceDomain& b, double margin);
+
 /// Whether no two places of @p surface are one, but where it closes on itself. False may only mean
 /// that it was not found so: of one that folds over, or comes back to itself, or nearly.
 bool isClearOfItself(const geo::NurbsSurface& surface, double margin);

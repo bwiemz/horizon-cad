@@ -69,14 +69,28 @@ inline Mesh meshOf(const RandomLoft& loft, int along, int up) {
             }
         }
     }
-    const auto at = [&](std::size_t row, std::size_t i) { return row * round + i % round; };
+    // A loft that starts or ends at a point has but one there.
+    const auto isPoint = [&](std::size_t row) {
+        const auto first = mesh.points.begin() + static_cast<std::ptrdiff_t>(row * round);
+        return std::all_of(first, first + static_cast<std::ptrdiff_t>(round),
+                           [&](const Vec3& p) { return p.distanceTo(*first) < 1e-9; });
+    };
+    const std::array<bool, 2> isTip{isPoint(0), isPoint(rows - 1)};
+    const auto at = [&](std::size_t row, std::size_t i) {
+        const bool isAlone = (row == 0 && isTip[0]) || (row + 1 == rows && isTip[1]);
+        return row * round + (isAlone ? 0 : i % round);
+    };
+    const auto add = [&](std::size_t a, std::size_t b, std::size_t c) {
+        if (a != b && b != c && c != a) mesh.triangles.push_back({a, b, c});
+    };
     for (std::size_t row = 0; row + 1 < rows; ++row) {
         for (std::size_t i = 0; i < round; ++i) {
-            mesh.triangles.push_back({at(row, i), at(row, i + 1), at(row + 1, i + 1)});
-            mesh.triangles.push_back({at(row, i), at(row + 1, i + 1), at(row + 1, i)});
+            add(at(row, i), at(row, i + 1), at(row + 1, i + 1));
+            add(at(row, i), at(row + 1, i + 1), at(row + 1, i));
         }
     }
     for (const bool isTop : {false, true}) {
+        if (isTip[isTop ? 1 : 0]) continue;
         Vec3 middle;
         const auto& sheets = isTop ? loft.stretches.back() : loft.stretches.front();
         for (const Sheet& sheet : sheets) middle += (isTop ? sheet.back() : sheet.front()).from;
@@ -115,7 +129,8 @@ inline int crossingsOf(const Mesh& mesh) {
         const Vec3 way = to - from, ab = b - a, ac = c - a;
         const Vec3 p = way.cross(ac);
         const double all = ab.dot(p);
-        if (std::abs(all) < 1e-14 * way.length() * ab.length() * ac.length()) return false;
+        // Along it but for rounding: beside one another in one plane, or nearly.
+        if (std::abs(all) < 1e-12 * way.length() * ab.length() * ac.length()) return false;
         const Vec3 off = from - a;
         const double u = off.dot(p) / all;
         const Vec3 q = off.cross(ab);

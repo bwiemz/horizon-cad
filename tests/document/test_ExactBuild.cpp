@@ -21,6 +21,7 @@
 #include "BuiltPart.h"
 #include "horizon/document/Document.h"
 #include "horizon/document/FeatureTree.h"
+#include "horizon/document/ModelCommands.h"
 #include "horizon/document/Sketch.h"
 #include "horizon/drafting/DraftArc.h"
 #include "horizon/drafting/DraftCircle.h"
@@ -1075,7 +1076,7 @@ TEST(ExactBuild, APartStaysExactThroughLoftsAndSweeps) {
 }
 
 // A loft through three sections or more is smooth, unless it is set to go straight from each to the
-// next: a choice it has, which through two it does not, there being one way.
+// next: a choice that through two changes nothing, there being one way.
 TEST(ExactBuild, ALoftGoesSmoothlyOrStraight) {
     const std::vector<std::shared_ptr<Sketch>> sections{on(rectangle(-5, -5, 5, 5), 0),
                                                         on(rectangle(-10, -10, 10, 10), 15),
@@ -1104,8 +1105,119 @@ TEST(ExactBuild, ALoftGoesSmoothlyOrStraight) {
     EXPECT_EQ(straight.faceCount(), 10u);
     EXPECT_NEAR(massOf(straight), 7000.0, 1e-9 * 7000.0);
 
+    EXPECT_TRUE(loft->usesParameter("between", loft->parameters()));
     const hz::doc::LoftFeature through({sections[0], sections[1]});
-    EXPECT_TRUE(through.parameters().empty());
+    EXPECT_FALSE(through.usesParameter("between", through.parameters()));
+}
+
+// A loft goes to a point past its last section, or from one before its first, and with one of those
+// through a single section: a pyramid, a dome where it is rounded, and a tip drawn aside. Which it
+// is, and where the point is, are parameters that are set in any order and undone at once.
+TEST(ExactBuild, ALoftComesToAPoint) {
+    Document part;
+    part.setType(hz::doc::DocumentType::Part);
+    auto* loft = add(part, std::make_unique<hz::doc::LoftFeature>(
+                               std::vector<std::shared_ptr<Sketch>>{rectangle(0, 0, 10, 10)}));
+    loft->restoreFeatureID("spire");
+    const auto set = [&](const std::map<std::string, double>& values) {
+        part.undoStack().push(std::make_unique<hz::doc::EditFeatureCommand>(part, loft, values));
+    };
+    const auto volumeIs = [&](double volume) {
+        EXPECT_NEAR(massOf(exactPart(part)), volume, 1e-9 * volume);
+    };
+    const auto uses = [&](const char* name) {
+        return loft->usesParameter(name, loft->parameters());
+    };
+    EXPECT_FALSE(part.rebuildModel()) << "one section and no point";
+    EXPECT_FALSE(uses("stopHeight"));
+    EXPECT_EQ(loft->parameterKind("stop"), hz::doc::Feature::ParameterKind::Choice);
+    EXPECT_EQ(loft->parameterKind("stopHeight"), hz::doc::Feature::ParameterKind::Length);
+    EXPECT_EQ(loft->parameterChoices("start").front(), "At the first section");
+    EXPECT_EQ(loft->parameterChoices("stop"),
+              (std::vector<std::string>{"At the last section", "At a sharp point",
+                                        "At a rounded point"}));
+
+    set({{"stop", 1}, {"stopHeight", 12}});
+    volumeIs(100 * 12 / 3.0);
+    EXPECT_TRUE(uses("stopHeight"));
+    EXPECT_FALSE(uses("startHeight"));
+    EXPECT_FALSE(uses("between"));
+    for (const std::string& name : faceNames(*part.solid())) {
+        EXPECT_TRUE(name == "spire/cap_bottom" || (name.rfind("spire/lofted:e", 0) == 0 &&
+                                                   name.find("/level:end") != std::string::npos))
+            << name;
+    }
+    EXPECT_EQ(part.solid()->faceCount(), 5u);
+    // Aside it is as large, with its tip there.
+    set({{"stopX", 3}, {"stopY", -2}});
+    volumeIs(100 * 12 / 3.0);
+    double off = 1.0;
+    for (const auto& v : part.solid()->vertices()) {
+        off = std::min(off, (v.point - Vec3(8, 3, 12)).length());
+    }
+    EXPECT_LT(off, 1e-9);
+    // Each outline of a dome is smaller by the root of 1 - t^2, t the way up it.
+    set({{"stop", 2}});
+    volumeIs(100 * 12 * 2 / 3.0);
+    set({{"between", 0}, {"start", 1}, {"startHeight", 6}});
+    volumeIs(100 * 12 * 2 / 3.0 + 100 * 6 / 3.0);
+    EXPECT_EQ(part.solid()->faceCount(), 8u) << "and no cap";
+    EXPECT_TRUE(uses("between"));
+    EXPECT_TRUE(loft->ends().start && loft->ends().end && loft->ends().end->isRounded);
+    for (const double volume : {800.0, 400.0, 400.0}) {
+        part.undoStack().undo();
+        volumeIs(volume);
+    }
+    part.undoStack().undo();
+    EXPECT_FALSE(loft->ends().end);
+    EXPECT_FALSE(part.rebuildModel());
+
+    const auto before = loft->parameters();
+    EXPECT_EQ(hz::doc::refusedParameters(*loft, {{"start", 3},
+                                                 {"startHeight", 0},
+                                                 {"startX", std::nan("")},
+                                                 {"stop", 0.5},
+                                                 {"stopZ", 1},
+                                                 {"stopY", 4}}),
+              (std::vector<std::string>{"start", "startHeight", "startX", "stop", "stopZ"}));
+    EXPECT_EQ(loft->parameters(), before);
+}
+
+// What is made of a loft that comes to a point is as exact: a tube with a round end, hollowed from
+// its flat one, is a smaller one within it; and a dimple of half a ball in a plate, filled again.
+TEST(ExactBuild, APartStaysExactThroughALoftToAPoint) {
+    const auto round = [](double r, double height) {
+        return kPi * r * r * height + 2.0 / 3.0 * kPi * r * r * r;
+    };
+    Document part;
+    part.setType(hz::doc::DocumentType::Part);
+    auto loft = std::make_unique<hz::doc::LoftFeature>(
+        std::vector<std::shared_ptr<Sketch>>{on(circle(0, 0, 5), 0), on(circle(0, 0, 5), 20)});
+    loft->setEnds({{}, hz::model::LoftPoint{5.0, {}, true}});
+    loft->restoreFeatureID("tube");
+    add(part, std::move(loft));
+    EXPECT_NEAR(massOf(exactPart(part)), round(5, 20), 1e-9 * round(5, 20));
+    EXPECT_EQ(part.solid()->faceCount(), 3u);
+    addShell(part, "shell", 1.0, {"tube/cap_bottom"});
+    const double wall = round(5, 20) - round(4, 20);
+    EXPECT_NEAR(massOf(exactPart(part)), wall, 1e-9 * wall);
+
+    Document plate;
+    addBox(plate, "plate", Vec3(40, 40, 10), Vec3());
+    auto dimple = std::make_unique<hz::doc::LoftFeature>(
+        std::vector<std::shared_ptr<Sketch>>{on(circle(20, 20, 6), 10)});
+    dimple->setEnds({{}, hz::model::LoftPoint{-6.0, {}, true}});
+    dimple->setOperation(BodyOperation::Cut);
+    dimple->restoreFeatureID("dimple");
+    add(plate, std::move(dimple));
+    EXPECT_NEAR(massOf(exactPart(plate)), 16000 - 144 * kPi, 1e-9 * 16000);
+    auto fill = std::make_unique<hz::doc::LoftFeature>(
+        std::vector<std::shared_ptr<Sketch>>{on(circle(20, 20, 6), 10)});
+    fill->setEnds({hz::model::LoftPoint{6.0, {}, true}, {}});
+    fill->setOperation(BodyOperation::Join);
+    fill->restoreFeatureID("fill");
+    add(plate, std::move(fill));
+    EXPECT_NEAR(massOf(exactPart(plate)), 16000, 1e-9 * 16000);
 }
 
 // A sweep goes along every curve of its path, a spline too, in whatever order and whichever way

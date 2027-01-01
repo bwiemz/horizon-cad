@@ -544,6 +544,71 @@ TEST(PartFormatTest, ALoftKeepsItsGuides) {
         << report.skipped[0];
 }
 
+// A loft keeps the points it starts and ends at, and with one goes through a single section. One
+// that has none says nothing of them, and one that does not say where its point is is left out.
+TEST(PartFormatTest, ALoftKeepsItsPoints) {
+    Document original;
+    original.setType(DocumentType::Part);
+    auto square = squareOnPlane(6.0, 0.0);
+    original.addSketch(square);
+    auto made = std::make_unique<LoftFeature>(std::vector<std::shared_ptr<Sketch>>{square});
+    made->setEnds(
+        {hz::model::LoftPoint{2.5, {}, false}, hz::model::LoftPoint{7.0, {0.5, -1.0}, true}});
+    original.featureTree().addFeature(std::move(made));
+    ASSERT_TRUE(original.rebuildModel()) << original.lastBuildMessage();
+
+    const std::string text = NativeFormat::documentToJson(original, false);
+    Document loaded;
+    hz::io::ImportReport report;
+    ASSERT_TRUE(NativeFormat::documentFromJson(text, loaded, nullptr, &report));
+    EXPECT_TRUE(report.skipped.empty());
+    ASSERT_EQ(loaded.featureTree().featureCount(), 1u);
+    const auto* loft = dynamic_cast<const LoftFeature*>(loaded.featureTree().feature(0));
+    ASSERT_NE(loft, nullptr);
+    const hz::model::LoftEnds ends = loft->ends();
+    ASSERT_TRUE(ends.start && ends.end);
+    EXPECT_EQ(ends.start->height, 2.5);
+    EXPECT_FALSE(ends.start->isRounded);
+    EXPECT_EQ(ends.end->height, 7.0);
+    EXPECT_EQ(ends.end->aside.x, 0.5);
+    EXPECT_EQ(ends.end->aside.y, -1.0);
+    EXPECT_TRUE(ends.end->isRounded);
+    ASSERT_TRUE(loaded.rebuildModel()) << loaded.lastBuildMessage();
+    EXPECT_EQ(loaded.solid()->faceCount(), 8u);
+    EXPECT_EQ(NativeFormat::documentToJson(loaded, false), text);
+
+    const auto skippedWith = [&](const auto& change) {
+        nlohmann::json root = nlohmann::json::parse(text);
+        change(root["featureTree"][0]);
+        Document without;
+        hz::io::ImportReport said;
+        EXPECT_TRUE(NativeFormat::documentFromJson(root.dump(), without, nullptr, &said));
+        EXPECT_EQ(without.featureTree().featureCount(), 0u);
+        return said.skipped.empty() ? std::string() : said.skipped[0];
+    };
+    EXPECT_NE(skippedWith([](nlohmann::json& saved) {
+                  saved.erase("startPoint");
+                  saved.erase("endPoint");
+              }).find("two or more section sketches, and 1 could be found"),
+              std::string::npos);
+    EXPECT_NE(skippedWith([](nlohmann::json& saved) {
+                  saved["sketchIds"] = {999999};
+              }).find("a section sketch, and 0 could be found"),
+              std::string::npos);
+    EXPECT_FALSE(
+        skippedWith([](nlohmann::json& saved) { saved["endPoint"].erase("height"); }).empty());
+    EXPECT_FALSE(
+        skippedWith([](nlohmann::json& saved) { saved["endPoint"]["aside"] = {1.0}; }).empty());
+    EXPECT_FALSE(skippedWith([](nlohmann::json& saved) { saved["startPoint"] = 3; }).empty());
+
+    original.featureTree().feature(0)->setParameter("start", 0);
+    original.featureTree().feature(0)->setParameter("stop", 0);
+    const nlohmann::json plain =
+        nlohmann::json::parse(NativeFormat::documentToJson(original, false));
+    EXPECT_FALSE(plain["featureTree"][0].contains("startPoint"));
+    EXPECT_FALSE(plain["featureTree"][0].contains("endPoint"));
+}
+
 // ---------------------------------------------------------------------------
 // SweepFeatureRoundTrip
 // ---------------------------------------------------------------------------

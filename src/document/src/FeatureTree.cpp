@@ -542,7 +542,21 @@ std::unique_ptr<topo::Solid> LoftFeature::body(const BuildContext& /*context*/,
         if (!sk) return failWith(reason, "a guide's sketch is missing");
         guides.push_back({sk->entities(), sk->plane()});
     }
-    return model::exact::loft(sections, guides, m_between, m_featureID, reason);
+    return model::exact::loft(sections, ends(), guides, m_between, m_featureID, reason);
+}
+
+model::LoftEnds LoftFeature::ends() const {
+    model::LoftEnds ends;
+    if (m_start.isPoint) ends.start = m_start.point;
+    if (m_stop.isPoint) ends.end = m_stop.point;
+    return ends;
+}
+
+void LoftFeature::setEnds(const model::LoftEnds& ends) {
+    m_start.isPoint = ends.start.has_value();
+    if (ends.start) m_start.point = *ends.start;
+    m_stop.isPoint = ends.end.has_value();
+    if (ends.end) m_stop.point = *ends.end;
 }
 
 std::vector<std::string> LoftFeature::formerSides(const std::string& side,
@@ -555,29 +569,99 @@ std::vector<std::string> LoftFeature::formerSides(const std::string& side,
     return {"/level:" + std::to_string(stretch)};
 }
 
+namespace {
+
+/// The names of a loft's two ends, as its parameters' start with them. ("stop" comes after all of
+/// "start" in the order of names, which a form shows them in.)
+constexpr std::string_view kLoftStart = "start";
+constexpr std::string_view kLoftStop = "stop";
+
+/// What a loft starts or stops at, as the "start" and "stop" parameters have it.
+enum class LoftEndCode { Section, SharpPoint, RoundedPoint };
+
+LoftEndCode codeOf(bool isPoint, const model::LoftPoint& point) {
+    if (!isPoint) return LoftEndCode::Section;
+    return point.isRounded ? LoftEndCode::RoundedPoint : LoftEndCode::SharpPoint;
+}
+
+}  // namespace
+
 std::map<std::string, double> LoftFeature::parameters() const {
-    if (m_sections.size() < 3) return {};
-    return {{"between", static_cast<double>(m_between)}};
+    std::map<std::string, double> params = {{"between", static_cast<double>(m_between)}};
+    const auto add = [&params](std::string_view which, const End& end) {
+        const std::string name(which);
+        params[name] = static_cast<double>(codeOf(end.isPoint, end.point));
+        params[name + "Height"] = end.point.height;
+        params[name + "X"] = end.point.aside.x;
+        params[name + "Y"] = end.point.aside.y;
+    };
+    add(kLoftStart, m_start);
+    add(kLoftStop, m_stop);
+    return params;
 }
 
 bool LoftFeature::setParameter(const std::string& name, double value) {
-    if (name != "between") return false;
-    for (const auto between : {model::exact::Between::Straight, model::exact::Between::Smooth}) {
-        if (value != static_cast<double>(between)) continue;
-        m_between = between;
+    if (!std::isfinite(value)) return false;
+    if (name == "between") {
+        for (const auto between :
+             {model::exact::Between::Straight, model::exact::Between::Smooth}) {
+            if (value != static_cast<double>(between)) continue;
+            m_between = between;
+            return true;
+        }
+        return false;
+    }
+    const bool isStart = name.rfind(kLoftStart, 0) == 0;
+    if (!isStart && name.rfind(kLoftStop, 0) != 0) return false;
+    End& end = isStart ? m_start : m_stop;
+    const std::string what = name.substr(isStart ? kLoftStart.size() : kLoftStop.size());
+    if (what.empty()) {
+        for (const auto code :
+             {LoftEndCode::Section, LoftEndCode::SharpPoint, LoftEndCode::RoundedPoint}) {
+            if (value != static_cast<double>(code)) continue;
+            end.isPoint = code != LoftEndCode::Section;
+            end.point.isRounded = code == LoftEndCode::RoundedPoint;
+            return true;
+        }
+        return false;
+    }
+    if (what == "Height" && value != 0.0) {  // in the section's plane is no point past it
+        end.point.height = value;
+        return true;
+    }
+    if (what == "X" || what == "Y") {
+        (what == "X" ? end.point.aside.x : end.point.aside.y) = value;
         return true;
     }
     return false;
 }
 
 Feature::ParameterKind LoftFeature::parameterKind(const std::string& name) const {
-    if (name == "between") return ParameterKind::Choice;
+    if (name == "between" || name == kLoftStart || name == kLoftStop) return ParameterKind::Choice;
     return Feature::parameterKind(name);
 }
 
 std::vector<std::string> LoftFeature::parameterChoices(const std::string& name) const {
     if (name == "between") return {"Straight between sections", "Smooth"};
+    if (name == kLoftStart)
+        return {"At the first section", "At a sharp point", "At a rounded point"};
+    if (name == kLoftStop) return {"At the last section", "At a sharp point", "At a rounded point"};
     return Feature::parameterChoices(name);
+}
+
+bool LoftFeature::usesParameter(const std::string& name,
+                                const std::map<std::string, double>& values) const {
+    const auto isPoint = [&values](std::string_view which) {
+        const auto found = values.find(std::string(which));
+        return found != values.end() && found->second != static_cast<double>(LoftEndCode::Section);
+    };
+    if (name == "between") {
+        return m_sections.size() + (isPoint(kLoftStart) ? 1 : 0) + (isPoint(kLoftStop) ? 1 : 0) > 2;
+    }
+    for (const std::string_view which : {kLoftStart, kLoftStop}) {
+        if (name.size() > which.size() && name.rfind(which, 0) == 0) return isPoint(which);
+    }
+    return true;
 }
 
 // ---------------------------------------------------------------------------
